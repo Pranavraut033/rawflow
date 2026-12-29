@@ -34,15 +34,25 @@ extension EditModel {
         }
     }
 
-    /// The "All" rows the filter leaves.
+    /// What the Details panel shows at its top, as on a camera's display, and under it with an icon each.
+    static let exposureFacts = ["Aperture", "Shutter", "ISO", "Focal length"]
+    static let iconFacts = ["Camera", "Lens", "Captured", "GPS", "File name", "Dimensions", "File size"]
+
+    /// The facts of these names the file has, in this order.
+    func facts(_ names: [String]) -> [Detail2] {
+        names.compactMap { name in importantShown.first { $0.label == name } }
+    }
+
+    /// The rows of "All details" the filter leaves: every fact that does not stand at the top.
     var detailsShown: [Detail2] {
-        (details?.all ?? []).filter {
+        let top = Self.exposureFacts + Self.iconFacts
+        return (importantShown.filter { !top.contains($0.label) } + (details?.all ?? [])).filter {
             detailsFilter.isEmpty || $0.label.localizedCaseInsensitiveContains(detailsFilter)
                 || $0.value.localizedCaseInsensitiveContains(detailsFilter)
         }
     }
 
-    /// The "Important" rows: the core's facts, then the exposure the preset and Auto aim for, which belongs to the edit.
+    /// The important rows: the core's facts, then the exposure the preset and Auto aim for, which belongs to the edit.
     var importantShown: [Detail2] {
         (details?.important ?? [])
             + (fineMeta.map { [Detail2(label: "Exposure target", value: String(format: "%+.1f EV", $0.targetEv))] } ?? [])
@@ -117,11 +127,22 @@ extension EditModel {
 
     /// Where ↑ and ↓ can go in the open tab, in the order `PanelView` draws it. Asked at the press, so it is never stale.
     var panelStops: [PanelStops] {
+        guard let list = autoShown else { return tabStops }
+        let left = list.parts.filter { $0.state == .changed && !list.back.contains($0.id) }.map(\.id.rawValue)
+        return [PanelStops(id: AutoResults.section, controls: left + [AutoResults.close])] + tabStops
+    }
+
+    private var tabStops: [PanelStops] {
         if panelTab == .details { return detailsStops }
         guard let panel, !controlsOff else { return [] }
         switch panelTab {
         case .details: return []
-        case .history: return [PanelStops(id: "history", controls: history.map { String($0.entry.seq) })]
+        case .history:
+            let steps = (history ?? []).flatMap { row in
+                [row.stop] + (openSteps.contains(row.key) ? row.steps.map(\.stop) : [])
+            }
+            return (namedSteps.isEmpty ? [] : [PanelStops(id: HistoryList.named, controls: namedSteps.map(\.stop))])
+                + [PanelStops(id: HistoryList.steps, controls: steps)]
         case .look:
             // Without a preset Strength is off, and it has no heading to stand on in its place.
             let strength = PanelStops(id: "look", controls: [panel.strength.id])
@@ -153,11 +174,13 @@ extension EditModel {
         let fields = info == nil ? [] : InfoField.allCases.map(\.rawValue)
         let about = PanelStops(
             id: DetailsPanel.description, controls: fields + [DetailsPanel.rating, DetailsPanel.flag])
-        guard details != nil else { return [closeups, about] }
+        guard details != nil else { return [about, closeups] }
+        let open = openSections.contains(DetailsPanel.all)
         return [
-            closeups, about,
-            PanelStops(id: DetailsPanel.important, controls: [DetailsPanel.copyAll] + importantShown.map(\.label)),
-            PanelStops(id: DetailsPanel.all, controls: detailsShown.map(\.label)),
+            PanelStops(
+                id: DetailsPanel.important, controls: facts(Self.exposureFacts + Self.iconFacts).map(\.label) + [DetailsPanel.copyAll]),
+            about, closeups,
+            PanelStops(id: DetailsPanel.all, controls: open ? detailsShown.map(\.label) : []),
         ]
     }
 

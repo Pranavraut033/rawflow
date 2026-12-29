@@ -154,7 +154,7 @@ only behind the "Faster processing" setting, off by default. A faster JPEG encod
 | `resize` | `Original` \| `LongEdge(u32)` | 256..=20000 px; never upscales | `Original` |
 | `enlarge` | `None` \| `Factor(2 \| 4)` \| `LongEdge(u32)`, with a `method` (S12: `standard` or a model role) | S12's output-size cap; applied after `resize` | `None` |
 | `name` | template string | tokens below; other `{…}` → `E_EXPORT_NAME`; result one valid file name | `{name}` |
-| `metadata` | `All` \| `NoGps` \| `None` | — | `All` |
+| `metadata` | `All` \| `NoGps` \| `None` | — | `NoGps` (owner, 2026-12-28; was `All`) |
 | `scope` | `Pending` \| `All` | — | `Pending` |
 | `jobs` | u8 | 1..=8 | `min(4, max(1, cores / 2))` |
 | `every_version` | bool | — | false |
@@ -258,7 +258,7 @@ RAW itself, all `Left`, in a read-write folder `/p`; `dest` is an empty folder `
 
 | Id | Case |
 |---|---|
-| S08-A1 | `ExportSettings::default()` has quality 90, `Original`, name `{name}`, `All` metadata, `Pending` scope, no `dest`; `jobs` is 1 with 1 core, 1 with 2, 4 with 8, 4 with 64. |
+| S08-A1 | `ExportSettings::default()` has quality 90, `Original`, name `{name}`, `NoGps` metadata, `Pending` scope, no `dest`; `jobs` is 1 with 1 core, 1 with 2, 4 with 8, 4 with 64. |
 | S08-A2 | `quality` 1 and 100 plan fine and the files decode; 0 and 101 fail the plan with `E_EXPORT_SETTING` and write nothing. The quality-1 file is smaller than the quality-100 file of the same photo. |
 | S08-A3 | `LongEdge(256)` and `LongEdge(20000)` plan fine; `LongEdge(255)` and `LongEdge(20001)` fail the plan with `E_EXPORT_SETTING` and write nothing. |
 | S08-A4 | `jobs` 1 and 8 plan fine; 0 and 9 fail with `E_EXPORT_SETTING`. With `jobs` 2 never more than 2 renders are in flight (counted in a test hook). |
@@ -322,7 +322,7 @@ RAW itself, all `Left`, in a read-write folder `/p`; `dest` is an empty folder `
 
 ## 6. Non-goals
 
-8-bit TIFF, 8-bit PNG and WebP output (tier N); watermark; a setting for output sharpening (item 3 has a fixed one); before/after image; named export presets; colour spaces other
+8-bit TIFF, 8-bit PNG and WebP output (tier N); watermark; a setting for output sharpening (item 3 has a fixed one); before/after image; colour spaces other
 than sRGB; uploading or sharing; exporting to the original's folder by default; the GPU path for export.
 
 ## 7. Open questions

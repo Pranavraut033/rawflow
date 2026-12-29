@@ -67,7 +67,6 @@ extension EditModel {
 
     /// Opens the tool; pressed again it closes and keeps the spots: each is already in the history.
     func toggleRetouching() {
-        pokeActionBar()
         if retouching { return confirmRetouch() }
         guard disabled == nil else { return }
         if cropping { return keepCrop { self.toggleRetouching() } }

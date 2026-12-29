@@ -35,7 +35,7 @@ struct CropLayer: View {
     }
 }
 
-/// The frame over the fitted photo (`photo`, in the fitted frame of `size`): an accent border and 10 % fill, four edge
+/// The frame over the fitted photo (`photo`, in the fitted frame of `size`): an accent border and no fill (it would tint the photo), four edge
 /// bars and four corner marks. A pointer drag on the frame moves it, on an edge or a
 /// corner resizes it; arrow keys on the frame move it (⇧ for larger steps) and on a handle resize it; Enter confirms
 /// and Esc cancels.
@@ -50,7 +50,7 @@ struct CropOverlay: View {
     /// Resets by itself when a drag is cancelled, which `onEnded` does not report.
     @GestureState private var dragging = false
 
-    enum Part: Hashable { case frame, handle(CropHandle) }
+    enum Part: Hashable { case frame, handle(CropHandle), lines }
 
     /// One arrow press: 1 % of the picture, 5 % with ⇧ (Tauri `CROP_STEP`, `CROP_BIG`).
     private static let step = 0.01
@@ -72,8 +72,9 @@ struct CropOverlay: View {
         let (pw, ph) = (Int((r[2] * 100).rounded()), Int((r[3] * 100).rounded()))
         let label =
             "Crop area, \(pw) by \(ph) percent. Arrow keys move it, Shift for larger steps, Enter confirms, Esc cancels."
+        let mode = model.level.mode
         ZStack(alignment: .topLeading) {
-            Rectangle().fill(tokens(.accent).opacity(0.1))
+            Color.clear
                 .overlay { Rectangle().strokeBorder(tokens(.accent), lineWidth: 2) }
                 .overlay { FocusRingShape(on: focus == .frame, tokens: tokens, cornerRadius: .zero) }
                 .frame(width: kept.width, height: kept.height)
@@ -89,8 +90,10 @@ struct CropOverlay: View {
                 .accessibilityLabel(Text(verbatim: label))
                 .help("Drag to move · arrow keys move, ⇧ larger steps · Enter confirms, Esc cancels")
                 .position(x: kept.midX, y: kept.midY)
+                .allowsHitTesting(mode == nil)
             // Edges, then corners above them where the two meet.
             ForEach(Self.handles, id: \.0) { handle($0.0, $0.1, kept: kept) }
+                .allowsHitTesting(mode == nil)
             // While a free drag is near a menu ratio (the core snaps to it), its name sits at the top of the frame.
             if from != nil, !model.locked, let id = model.matchedRatio,
                 let ratio = model.ratios.first(where: { $0.id == id })
@@ -100,10 +103,14 @@ struct CropOverlay: View {
                     .allowsHitTesting(false)
                     .accessibilityHidden(true)
             }
+            if let mode { LevelLines(model: model, mode: mode, size: size, tokens: tokens, focus: $focus) }
         }
         .frame(width: size.width, height: size.height, alignment: .topLeading)
         .coordinateSpace(.named("crop"))
         .onAppear { focus = .frame }
+        .onChange(of: mode) { _, now in
+            if now == nil, !model.toolPanelFocused { focus = .frame }
+        }
         .onChange(of: dragging) { _, now in
             if !now { endDrag() }
         }
@@ -569,11 +576,7 @@ struct CropPanel: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            Text("Crop & rotate")
-                .font(.scale(.body)).fontWeight(.semibold).foregroundStyle(tokens(.text))
-                .accessibilityAddTraits(.isHeader)
-                .padding(.horizontal, Scale.Space.m)
-                .padding(.top, Scale.Space.m)
+            PanelTitle(title: EditTool.crop.title, tokens: tokens) {}
             ScrollView {
                 VStack(alignment: .leading, spacing: Scale.Space.m) {
                     aspect
@@ -619,7 +622,15 @@ struct CropPanel: View {
 
     private var rotate: some View {
         VStack(alignment: .leading, spacing: Scale.Space.xs) {
-            PanelSubheader(title: "Rotate", tokens: tokens)
+            PanelSubheader(title: "Rotate", tokens: tokens) {
+                // Its place is kept, so nothing below moves when Guided starts.
+                button(.removeLine, .chip(on: false), "Remove line", help: "Remove the line used last (Delete)", model.removeGuide) {
+                    Text("Remove line")
+                }
+                .disabled(!canRemoveLine)
+                .opacity(model.level.mode == .guided ? 1 : 0)
+                .accessibilityHidden(model.level.mode != .guided)
+            }
             row(.straighten)
             LazyVGrid(columns: columns, spacing: Scale.Space.xs) {
                 turn(-1, "rotate.left", "Rotate left", "photo.rotate_left")
@@ -627,7 +638,33 @@ struct CropPanel: View {
                 flip(true, "arrow.left.and.right", "Flip horizontal")
                 flip(false, "arrow.up.and.down", "Flip vertical")
             }
+            HStack(spacing: Scale.Space.xs) {
+                level(.line, "ruler", "Draw a line", "Drag along the horizon or a wall, and the photo turns to it")
+                level(.guided, "perspective", "Guided", "Draw two to four lines along edges that should be straight")
+            }
+            LevelHint(model: model, tokens: tokens)
         }
+        // Delete is Remove line here too, but not on the slider, whose own Delete resets it.
+        .onKeyPress(keys: [.delete, .deleteForward]) { _ in
+            guard model.level.mode == .guided, !model.fieldEditing, focus != .slider(GeometryControl.straighten.path)
+            else { return .ignored }
+            model.removeGuide()
+            return .handled
+        }
+    }
+
+    private var canRemoveLine: Bool { model.level.mode == .guided && !model.guides.isEmpty }
+
+    private func level(_ mode: LevelMode, _ symbol: String, _ name: String, _ help: String) -> some View {
+        let on = model.level.mode == mode
+        return button(.level(mode), .chip(on: on), name, help: help, { model.toggleLevel(mode) }) {
+            HStack(spacing: Scale.Space.xs) {
+                Image(systemName: symbol)
+                Text(verbatim: name)
+            }
+            .frame(maxWidth: .infinity)
+        }
+        .accessibilityAddTraits(on ? .isSelected : [])
     }
 
     private var transform: some View {
@@ -737,7 +774,8 @@ struct CropPanel: View {
     private var stops: [[CropStop]] {
         [
             model.canSwap ? [.lock, .swap] : [.lock], ratios.map { .ratio($0.id) },
-            [.slider(GeometryControl.straighten.path)], [.turn(-1), .turn(1), .flip(true), .flip(false)],
+            canRemoveLine ? [.removeLine] : [], [.slider(GeometryControl.straighten.path)], [.turn(-1), .turn(1), .flip(true), .flip(false)],
+            [.level(.line), .level(.guided)],
             [.slider(GeometryControl.vertical.path)], [.slider(GeometryControl.horizontal.path)], [.guide],
             [.reset, .cancel, .done],
         ].filter { !$0.isEmpty }
@@ -765,10 +803,10 @@ struct CropPanel: View {
 
 /// What can have the focus in `CropPanel`.
 private enum CropStop: Hashable {
-    case lock, swap, ratio(String), slider(String), turn(Int), flip(Bool), guide, reset, cancel, done
+    case lock, swap, ratio(String), slider(String), turn(Int), flip(Bool), level(LevelMode), removeLine, guide, reset, cancel, done
 }
 
-/// A slider row of the crop panel on the panel's grid: label, slider, value, reset, and "?" in learning mode.
+/// A slider row of the crop panel on the panel's grid: label, reset, "?" in learning mode, slider, value.
 private struct GeometryRow: View {
     let model: EditModel
     let control: GeometryControl
@@ -785,11 +823,6 @@ private struct GeometryRow: View {
                 .contentShape(.rect)
                 .onTapGesture(count: 2) { model.resetGeometry(control.path) }
                 .help(Text(verbatim: control.help))
-            GeometrySlider(model: model, control: control, typing: $typing, tokens: tokens)
-                .focused(focus, equals: .slider(control.path))
-            ValueField(model: model, control: control, typing: $typing, tokens: tokens) {
-                focus.wrappedValue = .slider(control.path)
-            }
             ResetButton(model: model, control: control, tokens: tokens)
             if model.learningMode {
                 Group {
@@ -801,6 +834,11 @@ private struct GeometryRow: View {
                     }
                 }
                 .frame(width: PanelGrid.help)
+            }
+            GeometrySlider(model: model, control: control, typing: $typing, tokens: tokens)
+                .focused(focus, equals: .slider(control.path))
+            ValueField(model: model, control: control, typing: $typing, tokens: tokens) {
+                focus.wrappedValue = .slider(control.path)
             }
         }
         .frame(height: PanelGrid.rowHeight)

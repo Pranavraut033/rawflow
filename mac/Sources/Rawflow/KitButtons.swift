@@ -20,6 +20,8 @@ enum KitButton: Equatable {
     case row(on: Bool = false)
     /// A photo or card: an outline on hover, so nothing tints the photo. No ring: its grid takes the focus as a whole.
     case tile
+    /// A `.tile` that is a frame of film: square, and it stays where it is while pressed, so the strip does not tear.
+    case frame
 
     /// A button's height, for a line that keeps its place while it has no button.
     static let height: CGFloat = 28
@@ -50,6 +52,7 @@ struct KitButtonStyle: ButtonStyle {
         private var radius: CGFloat {
             switch kind {
             case .chip, .link: Scale.Radius.small
+            case .frame: 0
             default: Scale.Radius.medium
             }
         }
@@ -72,7 +75,7 @@ struct KitButtonStyle: ButtonStyle {
 
         private var fill: Color {
             if let solid { return tokens(solid).opacity(pressed ? 0.8 : hot ? 0.9 : 1) }
-            if kind == .link || kind == .tile { return .clear }
+            if [.link, .tile, .frame].contains(kind) { return .clear }
             return tokens(.text).opacity(pressed ? 0.14 : hot ? 0.08 : 0)
         }
 
@@ -80,7 +83,7 @@ struct KitButtonStyle: ButtonStyle {
         private var outline: Color {
             switch kind {
             case .secondary, .chip(on: false): tokens(.muted).opacity(0.5)
-            case .tile: hot ? tokens(.muted) : .clear
+            case .tile, .frame: hot ? tokens(.muted) : .clear
             default: .clear
             }
         }
@@ -101,7 +104,7 @@ struct KitButtonStyle: ButtonStyle {
             case .row:
                 configuration.label.frame(maxWidth: .infinity, alignment: .leading)
                     .padding(.horizontal, Scale.Space.s).frame(minHeight: UIPolicy.minimumTarget)
-            case .tile:
+            case .tile, .frame:
                 configuration.label
             }
         }
@@ -117,9 +120,10 @@ struct KitButtonStyle: ButtonStyle {
                         .motion(.fast, value: hovered)
                 }
                 .contentShape(.rect)
-                .pressScale(pressed)
+                .pressScale(pressed && kind != .frame)
+                .opacity(pressed && kind == .frame ? 0.8 : 1)
                 .opacity(enabled || busy ? 1 : 0.4)
-                .overlay { FocusRingShape(on: focused && kind != .tile, tokens: tokens, cornerRadius: radius) }
+                .overlay { FocusRingShape(on: focused && kind != .tile && kind != .frame, tokens: tokens, cornerRadius: radius) }
                 .hovering($hovered)
                 .loadStage(busy, $stage)
         }
@@ -195,7 +199,42 @@ private struct HoverRow: ViewModifier {
     }
 }
 
+/// A tool of Edit's column: a quiet fill under the pointer, a stronger one while pressed. No ring of its own: the column
+/// takes the focus as a whole and shows where it stands.
+struct ToolButtonStyle: ButtonStyle {
+    let tokens: Tokens
+
+    func makeBody(configuration: Configuration) -> some View { Face(configuration: configuration, tokens: tokens) }
+
+    private struct Face: View {
+        let configuration: Configuration
+        let tokens: Tokens
+        @State private var hovered = false
+        @Environment(\.isEnabled) private var enabled
+
+        var body: some View {
+            configuration.label
+                .background(
+                    tokens(.text).opacity(!enabled ? 0 : configuration.isPressed ? 0.12 : hovered ? 0.05 : 0),
+                    in: .rect(cornerRadius: Scale.Radius.medium))
+                .opacity(enabled ? 1 : 0.4)
+                .onHover { hovered = $0 }
+        }
+    }
+}
+
+private struct Slides<Value: Equatable>: ViewModifier {
+    let byPointer: Bool
+    let value: Value
+    @Environment(\.uiPolicy) private var policy
+
+    func body(content: Content) -> some View { content.animation(byPointer ? policy.swiftUI(.move) : nil, value: value) }
+}
+
 extension View {
+    /// The marker of the chosen one glides for a click and jumps for a key. Put it on the choices alone.
+    func slides(_ byPointer: Bool, value: some Equatable) -> some View { modifier(Slides(byPointer: byPointer, value: value)) }
+
     /// The kit's button styles. While `busy` the button cannot fire, keeps its width, and shows a spinner after 200 ms.
     func kitButton(_ kind: KitButton, _ tokens: Tokens, busy: Bool = false) -> some View {
         buttonStyle(KitButtonStyle(kind: kind, tokens: tokens, busy: busy)).focusEffectDisabled().disabled(busy)
@@ -232,11 +271,15 @@ struct SlidingTabs<Value: Hashable>: View {
     let items: [Value]
     @Binding var selection: Value
     var look = Look.underline
+    var size = Scale.Text.body
     let tokens: Tokens
     var help: (Value) -> String = { _ in "" }
+    /// A symbol over each title; it bounces once when its tab is clicked.
+    var symbol: ((Value) -> String)?
     let title: (Value) -> String
     @Namespace private var space
     @State private var byPointer = false
+    @State private var bounces: [Value: Int] = [:]
     @Environment(\.uiPolicy) private var policy
 
     var body: some View {
@@ -245,9 +288,17 @@ struct SlidingTabs<Value: Hashable>: View {
                 let on = item == selection
                 Button {
                     byPointer = startedByPointer && !on
+                    if startedByPointer && !policy.settings.reduceMotion { bounces[item, default: 0] += 1 }
                     selection = item
                 } label: {
-                    Text(verbatim: title(item))
+                    VStack(spacing: Scale.Space.xs) {
+                        if let symbol {
+                            Image(systemName: symbol(item)).symbolEffect(.bounce, value: bounces[item, default: 0])
+                                .frame(height: 18).accessibilityHidden(true)
+                        }
+                        Text(verbatim: title(item))
+                    }
+                        .padding(.vertical, symbol == nil ? 0 : Scale.Space.s)
                         .foregroundStyle(tokens(on ? (look == .pill ? .onAccent : .text) : .muted))
                         .padding(.horizontal, look == .pill ? Scale.Space.m : 0)
                         .frame(minHeight: UIPolicy.minimumTarget)
@@ -259,12 +310,12 @@ struct SlidingTabs<Value: Hashable>: View {
                 .help(Text(verbatim: help(item)))
             }
         }
-        .font(.scale(.body))
+        .font(size == .heading ? .title3 : .scale(size))
         .background {
             if look == .pill { RoundedRectangle(cornerRadius: Scale.Radius.small).strokeBorder(tokens(.line)) }
         }
         // Only the tabs: the content that follows the selection is not in this animation.
-        .animation(byPointer ? policy.swiftUI(.move) : nil, value: selection)
+        .slides(byPointer, value: selection)
         .onChange(of: selection) { byPointer = false }
         .accessibilityElement(children: .contain)
     }

@@ -123,7 +123,7 @@ struct WbPickerRow: View {
         // On the panel grid like every other row: the name in the label column, the button over the slider column.
         HStack(spacing: Scale.Space.s) {
             Text("Picker").font(.scale(.label)).foregroundStyle(tokens(.muted))
-                .frame(width: PanelGrid.label, alignment: .leading)
+                .frame(width: PanelGrid.label + PanelGrid.reset, alignment: .leading)
             Button { model.togglePicking() } label: {
                 Label(model.picking ? "Click the photo…" : "Pick from photo", systemImage: "eyedropper")
                     .lineLimit(1)

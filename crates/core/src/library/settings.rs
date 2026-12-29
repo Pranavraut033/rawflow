@@ -4,7 +4,7 @@
 #![deny(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 use super::Library;
 use crate::edit::{EditError, Group};
-use crate::export::{fill_name, validate_settings, ExportError, ExportSettings};
+use crate::export::{fill_name, valid_own_presets, validate_settings, ExportError, ExportSettings};
 use rusqlite::{params, Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
@@ -14,7 +14,7 @@ use std::collections::BTreeMap;
 const MAX_VALUE_BYTES: usize = 64 * 1024;
 /// S07 §3.5: a stored or uploaded version vector holds at most this many entries.
 const MAX_VV: usize = 64;
-const KEYS: [&str; 9] = [
+const KEYS: [&str; 11] = [
     "paste_groups",
     "show_paired_jpegs",
     "favourite_presets",
@@ -24,6 +24,8 @@ const KEYS: [&str; 9] = [
     "theme",
     "learning_mode",
     "panel_layout",
+    "show_backup",
+    "import_style",
 ];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -38,6 +40,16 @@ pub enum Theme {
     Dark,
     #[serde(rename = "high-contrast")]
     HighContrast,
+}
+
+/// How the Import page draws the copying (S15 §5.2); both draw the same import.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "snake_case")]
+pub enum ImportPageStyle {
+    Cupboard,
+    LightTable,
 }
 
 /// S10 §2.4. Ids are strings so an id this version does not know is kept.
@@ -66,6 +78,9 @@ pub enum Setting {
     Theme(Theme),
     LearningMode(bool),
     PanelLayout(PanelLayout),
+    /// Whether backing up and clearing the card are shown (S15 §5.2).
+    ShowBackup(bool),
+    ImportStyle(ImportPageStyle),
 }
 
 const CREATE: &str = "
@@ -92,6 +107,8 @@ fn defaults() -> Map<String, Value> {
         "panel_layout".into(),
         json!({"pinned": [], "hidden": [], "promoted": [], "reset_gen": 0}),
     );
+    m.insert("show_backup".into(), json!(false));
+    m.insert("import_style".into(), json!("cupboard"));
     m
 }
 
@@ -120,6 +137,12 @@ pub(crate) fn ensure(c: &Connection) -> Result<(), EditError> {
         );
         c.execute("UPDATE ui_settings SET value = ?1 WHERE id = 1", [&text])?;
     }
+    // Settings nobody ever changed (`rev` 0) follow the default that leaves the location out; a saved choice stays.
+    c.execute(
+        "UPDATE ui_settings SET value = json_set(value, '$.export_settings.metadata', 'no_gps')
+         WHERE id = 1 AND rev = 0 AND json_extract(value, '$.export_settings.metadata') = 'all'",
+        [],
+    )?;
     Ok(())
 }
 
@@ -146,7 +169,7 @@ fn id_list<'a>(name: &str, v: &'a Value, max: usize) -> Result<Vec<&'a str>, Exp
         .collect()
 }
 
-fn is_bidi(c: char) -> bool {
+pub(crate) fn is_bidi(c: char) -> bool {
     matches!(c, '\u{202A}'..='\u{202E}' | '\u{2066}'..='\u{2069}')
 }
 
@@ -161,7 +184,7 @@ fn check(key: &str, v: &Value) -> Result<(), ExportError> {
         "favourite_presets" | "hidden_presets" => {
             id_list(key, v, 300)?;
         }
-        "show_paired_jpegs" | "learning_mode" => {
+        "show_paired_jpegs" | "learning_mode" | "show_backup" => {
             if !v.is_boolean() {
                 return Err(bad(key, "must be true or false"));
             }
@@ -193,6 +216,10 @@ fn check(key: &str, v: &Value) -> Result<(), ExportError> {
             {
                 return Err(bad(key, "not a theme"));
             }
+        }
+        "import_style" => {
+            serde_json::from_value::<ImportPageStyle>(v.clone())
+                .map_err(|_| bad(key, "not an import style"))?;
         }
         "panel_layout" => {
             let p: PanelLayout = serde_json::from_value(v.clone())
@@ -357,7 +384,7 @@ fn remote_inner(
     Ok(wins)
 }
 
-const LOCAL_KEYS: [&str; 14] = [
+const LOCAL_KEYS: [&str; 17] = [
     "control_usage",
     "control_usage_gen",
     "tips_dismissed",
@@ -371,7 +398,10 @@ const LOCAL_KEYS: [&str; 14] = [
     "last_folder",
     "closeups_open",
     "loupe_on",
+    "prefer_offer_done",
     "clipboard",
+    "export_presets",
+    "export_preset",
 ];
 
 /// S09 §3.7 local keys.
@@ -438,9 +468,14 @@ fn check_local(key: &str, v: &Value) -> Result<(), EditError> {
                     .all(|k| o.get(*k).is_some_and(|n| n.is_i64() || n.is_u64()))
         }),
         "last_folder" => v.as_i64().is_some(),
-        "closeups_open" | "loupe_on" => v.is_boolean(),
+        "closeups_open" | "loupe_on" | "prefer_offer_done" => v.is_boolean(),
         "clipboard" => serde_json::from_value::<Vec<super::ClipboardEntry>>(v.clone())
             .is_ok_and(|list| super::clipboard::validate_entries(&list)),
+        "export_presets" => {
+            serde_json::from_value(v.clone()).is_ok_and(|own: Vec<_>| valid_own_presets(&own))
+        }
+        // The name of the export preset used last; null: none.
+        "export_preset" => v.is_null() || v.is_string(),
         _ => return Err(super::arg(key, "unknown setting")),
     };
     if ok {
@@ -546,7 +581,7 @@ mod local_tests {
         let root = std::env::temp_dir().join(format!("rawflow-local-keys-{}", std::process::id()));
         std::fs::create_dir_all(&root).unwrap();
         let lib = Library::open_in(&root.join("data"), &root.join("cache")).unwrap();
-        for key in ["closeups_open", "loupe_on"] {
+        for key in ["closeups_open", "loupe_on", "prefer_offer_done"] {
             assert_eq!(lib.local_setting(key).unwrap(), None);
             lib.set_local_setting(key, &json!(true)).unwrap();
             assert_eq!(lib.local_setting(key).unwrap(), Some(json!(true)));

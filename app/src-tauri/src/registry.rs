@@ -15,16 +15,19 @@ use crate::commands::{AppState, *};
 use crate::error::IpcError;
 use crate::jobs::{Emit, Event, JobId};
 use api::registry::call;
-use rawflow_core::backup::{BackupRun, RestorePlan};
+use rawflow_core::auto::{AutoFix, AutoReplaces};
+use rawflow_core::backup::{BackupPhoto, BackupRun, RestorePlan};
 use rawflow_core::cloud::CloudPlaces;
 use rawflow_core::details::Details;
 use rawflow_core::edit::{
     CropNudge, CropSwap, CurveEdit, EditDoc, ExplainPlan, FineTune, LocalEdit, LocalMask, Panel,
+    PreferPair,
 };
-use rawflow_core::export::ExportPlan;
+use rawflow_core::export::{ExportPlan, ExportPresets, ExportSample};
+use rawflow_core::level::Levelled;
 use rawflow_core::library::{
-    BatchReport, CopyPlan, Counts, ExportState, Folder, FolderId, HistoryEntry, Item, LibraryCopy,
-    Meta, PanelState, PhotoInfo, PhotoState, PhotoVersions, Query,
+    BatchReport, CopyPlan, Counts, ExportState, Folder, FolderId, HistoryEntry, HistoryRow, Item,
+    LibraryCopy, Meta, PanelState, PhotoInfo, PhotoState, PhotoVersions, Query,
 };
 use rawflow_core::models::ModelInfo;
 use rawflow_core::notes::Severity;
@@ -35,7 +38,7 @@ use rawflow_core::preview::{
     RetouchSource, SessionId,
 };
 use rawflow_core::share::Credit;
-use rawflow_core::trips::{MergePlan, Trip, TripPlan, TripStatus};
+use rawflow_core::trips::{CardPhoto, MergePlan, Trip, TripPlan, TripStatus};
 use rawflow_core::workflow::AutoDoc;
 use serde_json::Value;
 use std::collections::BTreeMap;

@@ -55,6 +55,8 @@ S13 (trips) in `docs/v2/specs/`. File locations for users: the "Where files live
 - `library/versions.rs` (S05 item 18): the open version's document is `state.doc_json`; its `versions` row holds only the name.
   Every unpinned `history` row carries the open `slot`, and `move_cursor` is the one place where undo/redo re-point `open`. New code
   that writes an edit needs nothing (`append_edit` keeps other versions' undone steps, `drop_undone`); new code that inserts unpinned `history` rows must set `slot`.
+- Unpinned `history` rows are deleted only through `steps::drop_steps`, which pins a named one instead. What a step changed is
+  worded by `edit/describe.rs`: the photo's own values say whether a control changed, `resolve` gives the number the slider shows.
 - A column added to an existing table goes in `add_columns` (checked on every open), not only in `SCHEMA`: `CREATE TABLE IF NOT EXISTS`
   does not change an old library.
 - `exports.slot` marks files of versions that were not open (NULL = the photo's own file); export state and an export's own target ignore them.
@@ -72,6 +74,11 @@ S13 (trips) in `docs/v2/specs/`. File locations for users: the "Where files live
 - `cull::suggest` skips photos that are not RAW and counts them.
 - `panel.rs` `in_panel` keeps the retouch and geometry controls out of the adaptive panel. `edit::panel()` still lists them for their tools.
   A section with no default front control (Detail, Effects, Optics) does not adapt: always everything, no pins, no promotion.
+- **A new default does not reach existing libraries.** `ui_settings` stores the export settings whole when a library is
+  created. `settings::ensure` must move the old value, and only where `rev = 0` (nobody ever saved a setting).
+- **Batch commands refuse an empty list and more than `workflow::MAX_TARGETS` photos.** Work over a whole card or trip
+  goes in chunks and skips the call when nothing is left (`crates/api/src/card.rs`).
+- **"Imported before" is not "still here".** Check that the local copy exists before calling a photo imported (`trips::imported_except`).
 
 ## Files
 
@@ -82,6 +89,7 @@ S13 (trips) in `docs/v2/specs/`. File locations for users: the "Where files live
 | `crates/core/src/library/copies.rs` | Daily copies of `library.db`, the list, plan and restore |
 | `crates/core/src/library/checks.rs` | Focus checks cached per photo hash (`photo_checks`) |
 | `crates/core/src/library/info.rs` | Title, caption, keywords, creator, copyright per photo hash (`photo_info`) |
+| `crates/core/src/library/steps.rs` | The History list as drawn (`history_rows`), `go_to_step`, named steps, `drop_steps` |
 | `crates/core/src/library/versions.rs` | Up to five named edits per photo hash (`versions`) |
 | `crates/core/src/library/runs.rs` | Backup run log (`backup_runs`), edits as backup JSON, per-photo facts for a trip's status |
 | `crates/core/src/library/panel.rs` | Adaptive edit panel (S10 §2.4): what shows before "More", pins, promotion of often-used controls |

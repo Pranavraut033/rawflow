@@ -55,18 +55,15 @@ public struct Motion: Equatable, Sendable {
 
 /// The Edit view's regions that have a fill (S14 §2.13 items 2-3).
 public enum ChromeRegion: CaseIterable, Sendable {
-    /// The icon-only tool rail: the one place glass may appear.
-    case toolRail
-    case header
-    case toolbar
+    /// The tools with their names, on the right edge.
+    case tools
     case rightPanel
     case filmstrip
     case footer
-    case history
     /// The photo canvas and the before/after divider.
     case photoCanvas
-    /// The floating action bar over the canvas.
-    case actionBar
+    /// The messages that float over a view.
+    case toast
 }
 
 /// How a region is filled: a solid token, or glass (Chrome.swift picks the macOS 26 effect or its older fallback).
@@ -75,33 +72,84 @@ public enum Backdrop: Equatable, Sendable {
     case glass
 }
 
-/// The Edit view's focus stops, in S10 §2.7.3 order.
+/// The Edit view's focus stops, in their order on screen.
 public enum FocusStop: CaseIterable, Sendable {
     case topBar
     case presets
-    case toolStrip
-    /// The versions strip over the photo.
-    case versions
     case photo
-    case actionBar
     case rightPanel
+    /// The column of tools beside the panel.
+    case toolStrip
     case filmstrip
     case helpLine
 }
 
-/// The Edit right column's tabs (S10 §2.2a).
-public enum PanelTab: String, CaseIterable, Sendable {
+/// What the panel shows while no tool has the photo's clicks (S10 §2.2a).
+public enum PanelTab: String, Sendable {
     case look
     case fineTune
     case details
     case history
+}
+
+/// Everything that can be open at the right of the photo, in the order of its column (S15 §3.1).
+public enum EditTool: String, CaseIterable, Sendable {
+    case fineTune, look, crop, masks, retouch, history, details
+
+    public init(_ tab: PanelTab) {
+        self =
+            switch tab {
+            case .look: .look
+            case .fineTune: .fineTune
+            case .details: .details
+            case .history: .history
+            }
+    }
+
+    /// The panel it is; nil for a tool that works on the photo.
+    public var panel: PanelTab? {
+        switch self {
+        case .fineTune: .fineTune
+        case .look: .look
+        case .history: .history
+        case .details: .details
+        case .crop, .masks, .retouch: nil
+        }
+    }
 
     public var title: String {
         switch self {
-        case .look: "Look"
         case .fineTune: "Fine-tune"
-        case .details: "Details"
+        case .look: "Look"
+        case .crop: "Crop"
+        case .masks: "Masks"
+        case .retouch: "Retouch"
         case .history: "History"
+        case .details: "Details"
+        }
+    }
+
+    public var symbol: String {
+        switch self {
+        case .fineTune: "slider.horizontal.3"
+        case .look: "camera.filters"
+        case .crop: "crop.rotate"
+        case .masks: "circle.lefthalf.filled"
+        case .retouch: "bandage"
+        case .history: "clock.arrow.circlepath"
+        case .details: "info.circle"
+        }
+    }
+
+    public var help: String {
+        switch self {
+        case .fineTune: "Light, colour and detail, by hand"
+        case .look: "Presets and how strong they are"
+        case .crop: "Crop, turn and straighten"
+        case .masks: "Change only a part of the photo"
+        case .retouch: "Remove spots and red eyes"
+        case .history: "Every step of this photo's edit"
+        case .details: "Camera, file and description"
         }
     }
 }
@@ -190,15 +238,15 @@ public struct UIPolicy {
     public static let focusRingToken: Token = .text
     /// The smallest click target, in points, on each side.
     public static let minimumTarget: Double = 24
-    /// Tab order of the Edit view (S10 §2.7.3).
+    /// Tab order of the Edit view.
     public static let focusOrder: [FocusStop] = [
-        .topBar, .presets, .toolStrip, .versions, .photo, .actionBar, .rightPanel, .filmstrip, .helpLine,
+        .topBar, .presets, .photo, .rightPanel, .toolStrip, .filmstrip, .helpLine,
     ]
 
     /// Stops made of native AppKit controls (toolbar items, buttons). macOS gives them keyboard focus only with Full
-    /// Keyboard Access ("Keyboard navigation") on; the others (rail, photo, panel, filmstrip, help line) are custom
+    /// Keyboard Access ("Keyboard navigation") on; the others (photo, panel, tools, filmstrip, help line) are custom
     /// focusable views and always take it.
-    public static let nativeStops: Set<FocusStop> = [.topBar, .actionBar]
+    public static let nativeStops: Set<FocusStop> = [.topBar]
 
     /// The stop Tab (or ⇧Tab, `backward`) moves to from `stop`: the next of `present` in `focusOrder` that can take
     /// focus, wrapping round. Native stops are skipped without Full Keyboard Access. Nil when no other stop can.
@@ -226,15 +274,14 @@ public struct UIPolicy {
         settings.reduceMotion ? nil : motion
     }
 
-    /// A region's fill. Only the tool rail gets glass, and not with Reduce transparency on; the photo surround is
-    /// the solid `photo-surround` token, and every region with text is solid. What floats over the photo
-    /// (the action bar, and the toasts, which follow its rule) has a wash of `surface` on its glass, so its text stays
-    /// readable.
+    /// A region's fill. Only the toasts get glass, and not with Reduce transparency on; the photo surround is the solid
+    /// `photo-surround` token, and every region with text is solid. The toasts have a wash of `surface` on their glass, so
+    /// their text stays readable. The window's toolbar is the system's own glass.
     public func backdrop(_ region: ChromeRegion) -> Backdrop {
         switch region {
-        case .toolRail, .actionBar: settings.reduceTransparency ? .solid(.surface) : .glass
+        case .toast: settings.reduceTransparency ? .solid(.surface) : .glass
         case .photoCanvas: .solid(.photoSurround)
-        case .header, .toolbar, .rightPanel, .filmstrip, .footer, .history: .solid(.surface)
+        case .tools, .rightPanel, .filmstrip, .footer: .solid(.surface)
         }
     }
 

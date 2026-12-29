@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// The Extras section of Settings: what each optional download is for, its size, licence and state. The state is
+// The Extras tab of Settings: what each optional download is for, its size, licence and state. The state is
 // `ExtrasModel`. Text from data uses `Text(verbatim:)`.
 import RawflowKit
 import struct RawflowProtocol.ModelInfo
@@ -17,11 +17,23 @@ struct ExtrasList: View {
                 AlertLine(tokens: tokens, text: why, action: KitAction("Try again") { Task { await m.load() } })
             }
             if let models = m.models {
-                ForEach(models, id: \.id) { ExtrasRow(m: m, model: $0, tokens: tokens) }
+                VStack(alignment: .leading, spacing: 0) {
+                    ForEach(models, id: \.id) { model in
+                        SettingsRule(tokens: tokens)
+                        HStack(alignment: .top, spacing: Scale.Space.m) {
+                            Image(systemName: Self.icon(model.id)).muted(tokens).frame(width: SettingsMetrics.icon)
+                                .accessibilityHidden(true)
+                            ExtrasRow(m: m, model: model, tokens: tokens)
+                        }
+                        .padding(.vertical, Scale.Space.m)
+                        .litRow(.extra(model.id), m.app, tokens)
+                    }
+                }
             } else if m.failed == nil {
                 SkeletonRow(tokens: tokens)
             }
         }
+        .padding(.top, Scale.Space.m)
         .task { await m.load() }
         .alert(
             Text(verbatim: "Remove \"\(m.leaving?.name ?? "")\"?"),
@@ -31,6 +43,15 @@ struct ExtrasList: View {
             Button("Remove", role: .destructive) { Task { await m.remove(model) } }
         } message: { model in
             Text(verbatim: ExtrasModel.sentence(model))
+        }
+    }
+
+    private static func icon(_ id: String) -> String {
+        switch id {
+        case "clip": "photo"
+        case "subject": "person.crop.rectangle"
+        case "animals": "pawprint"
+        default: "shippingbox"
         }
     }
 }
@@ -46,7 +67,7 @@ struct ExtrasRow: View {
         VStack(alignment: .leading, spacing: Scale.Space.s) {
             HStack(alignment: .top, spacing: Scale.Space.s) {
                 VStack(alignment: .leading, spacing: Scale.Space.xs) {
-                    Text(verbatim: model.name)
+                    Text(verbatim: model.name).fontWeight(.semibold)
                     VStack(alignment: .leading, spacing: Scale.Space.xs) {
                         Text(verbatim: model.purpose)
                         Text(verbatim: "\(Navigation.megabytes(model.bytes)) MB · Licence: \(model.license)")

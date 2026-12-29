@@ -16,7 +16,7 @@ private func entry(_ id: String) -> PresetEntry {
 func s10_a73_strength_is_the_first_stop_of_look() async throws {
     let (app, model, _) = try await editing()
     model.panel = try JSONDecoder().decode(Panel.self, from: repoFile("mac/Tests/Fixtures/panel.json"))
-    #expect(model.panelTab == .look)
+    model.panelTab = .look
     #expect(model.panelStops.map(\.id) == ["notes"])
     model.doc = DocPath.set(model.doc, "preset", .string("a@1.0.0"))
     #expect(model.panelStops.map(\.id) == ["look", "notes"])

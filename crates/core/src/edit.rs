@@ -12,6 +12,7 @@ use serde_json::{json, Map, Value};
 
 pub mod curve;
 pub use curve::{curve_edit, CurveChannel, CurveEdit, CurveOp};
+pub(crate) mod describe;
 mod fine;
 pub use fine::{
     blend_of, fine_tune, fine_tune_ops, Blend, FineField, FineTune, PresetCurve, Seed, PHOTO_ONLY,
@@ -20,6 +21,8 @@ pub mod local;
 pub use local::{
     HueRange, Local, LocalAdjust, LocalMask, MaskPart, MaskRange, MaskShape, MaskStroke, PartOp,
 };
+mod quick;
+pub use quick::{prefer_pair, quick_edit, PreferPair, PreferSide, QuickEdit};
 mod masks;
 pub use masks::{local_edit, LocalEdit, LocalOp, LocalRoom};
 
@@ -717,7 +720,7 @@ pub fn flip_by(doc: &EditDoc, horizontal: bool) -> EditDoc {
 
 /// The history label of an entry (S05 §3.4). `origin` is the history row's text, which has more
 /// values than `library::Origin` (`snapshot`, `sync_loser`, `unreadable`, `migrate_other`).
-/// `label` is the shoot, device, snapshot or version name; the device name falls back to `device_name`.
+/// `label` is the shoot, device, snapshot or version name, or the photo a paste came from; the device name falls back to `device_name`.
 /// SPEC-GAP: S05 §3.4 gives no text for a missing name; "Preset", "another shoot" and "another
 /// device" stand in.
 pub fn origin_label(
@@ -731,7 +734,7 @@ pub fn origin_label(
         "initial" => "Original".to_string(),
         "edit" => "Edit".to_string(),
         "preset" => preset_name.map_or_else(|| "Preset".to_string(), |n| format!("Preset: {n}")),
-        "paste" => "Paste".to_string(),
+        "paste" => label.map_or_else(|| "Paste".to_string(), |n| format!("Pasted from {n}")),
         "auto" => "Auto".to_string(),
         "reset" => "Reset".to_string(),
         "migrate" => "Imported from v1".to_string(),
@@ -1732,21 +1735,20 @@ impl EditDoc {
 
     /// The stored value at the full v2 `path` (same addressing as `set_value`); None when absent.
     pub(crate) fn get_value(&self, path: &str) -> Option<Value> {
-        let root = serde_json::to_value(self).ok()?;
-        let mut parts = path.split('.');
-        let head = parts.next()?;
-        let mut cur = if matches!(head, "preset" | "strength" | "normalize") {
-            root.get(head)?
-        } else {
-            root.get("ops")?
-                .as_array()?
-                .iter()
-                .find_map(|o| o.get(head))?
-        };
-        for p in parts {
-            cur = cur.get(p)?;
+        value_at(&serde_json::to_value(self).ok()?, path).cloned()
+    }
+
+    /// `self` with the fields `paths` as `src` has them; a field absent there becomes absent.
+    pub(crate) fn with_fields_of(
+        &self,
+        src: &EditDoc,
+        paths: &[&str],
+    ) -> Result<EditDoc, EditError> {
+        let mut out = self.clone();
+        for p in paths {
+            out.set_value(p, src.get_value(p).unwrap_or(Value::Null))?;
         }
-        Some(cur.clone())
+        Ok(out.canonical())
     }
 
     /// The retouch spots, in the order they are applied.
@@ -1795,6 +1797,24 @@ impl EditDoc {
         put_retouch(self, x);
         Ok(gone)
     }
+}
+
+/// The value at the full v2 `path` of a document's JSON; None when absent.
+pub(crate) fn value_at<'a>(root: &'a Value, path: &str) -> Option<&'a Value> {
+    let mut parts = path.split('.');
+    let head = parts.next()?;
+    let mut cur = if matches!(head, "preset" | "strength" | "normalize") {
+        root.get(head)?
+    } else {
+        root.get("ops")?
+            .as_array()?
+            .iter()
+            .find_map(|o| o.get(head))?
+    };
+    for p in parts {
+        cur = cur.get(p)?;
+    }
+    Some(cur)
 }
 
 /// Rounded to 4 decimals (the 1e-4 grid of crop and curve edits and preset blending).

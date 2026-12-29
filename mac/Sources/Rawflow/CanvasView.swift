@@ -1,10 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// The canvas with its action bar, scroll and key monitor, focus, pick and split overlays, and the batch line.
+// The canvas: the photo, its scroll and key monitor, press and hold for Before, and the focus, pick and split overlays.
 import AppKit
 import RawflowKit
 // Named one by one: the generated `View` (`preview::View`) would hide SwiftUI's.
 import struct RawflowProtocol.FocusMap
-import struct RawflowProtocol.JobProgress
 import SwiftUI
 
 /// The photo on the solid `photo-surround` token: no shadow, gradient, material or glass on or around it (S14 §2.13
@@ -21,28 +20,36 @@ struct CanvasView: View {
     /// The pinch's last scale, so each change zooms by the step since the one before.
     @State private var pinched = 1.0
     @State private var hoveringCanvas = false
-    @State private var barVisible = true
-    @State private var fadeTask: Task<Void, Never>?
     @State private var panning = false
     @State private var panLast: CGSize = .zero
     @State private var handCursor: HandCursor = .none
+    /// The button is down on the photo at Fit. It resets by itself when the press is cancelled.
+    @GestureState private var pressing = false
+    @State private var holdTask: Task<Void, Never>?
+    /// This press shows Before; one switched on by its button stays on.
+    @State private var holding = false
+    @State private var heldAt = Date.distantPast
 
     private enum HandCursor { case none, open, closed }
 
-    /// The pointer eases the bar in; a key shows it at once.
-    private func wakeActionBar(byPointer: Bool) {
-        fadeTask?.cancel()
-        fadeTask = nil
-        if byPointer { policy.withMotion(.standard) { barVisible = true } } else { barVisible = true }
-        if !hoveringCanvas { scheduleActionBarFade() }
-    }
+    /// Press and hold shows Before: at Fit, with no tool on the photo.
+    private var holdable: Bool { model.frame != nil && model.canZoom && !model.isZoomedIn && !model.toolOpen && !model.spaceHeld }
 
-    private func scheduleActionBarFade() {
-        fadeTask?.cancel()
-        fadeTask = Task {
-            try? await Task.sleep(for: .seconds(2))
-            guard !Task.isCancelled else { return }
-            policy.withMotion(.exit) { barVisible = false }
+    private func press(_ down: Bool) {
+        holdTask?.cancel()
+        if down {
+            // The second press of a double-click zooms.
+            let event = NSApp.currentEvent  // only a mouse event has a click count
+            guard !model.showBefore, event?.type != .leftMouseDown || (event?.clickCount ?? 1) < 2 else { return }
+            holdTask = Task {
+                try? await Task.sleep(for: .milliseconds(180))
+                guard !Task.isCancelled else { return }
+                holding = true
+                model.holdBefore(true)
+            }
+        } else if holding {
+            (holding, heldAt) = (false, .now)
+            model.holdBefore(false)
         }
     }
 
@@ -84,36 +91,26 @@ struct CanvasView: View {
                 .padding(Scale.Space.m)
             } else {
                 GeometryReader { geo in
-                    ZStack {
-                        photo(geo.size)
-                        VStack(spacing: Scale.Space.s) {
-                            Spacer()
-                            BatchLine(app: model.app, tokens: tokens)
-                            actionBar
-                                .opacity(barVisible ? 1 : 0)
-                                .allowsHitTesting(barVisible)
-                        }
-                        .padding(Scale.Space.m)
-                    }
-                    .onChange(of: geo.size, initial: true) { _, size in model.setViewport(size, scale: scale) }
+                    photo(geo.size)
+                        .onChange(of: geo.size, initial: true) { _, size in model.setViewport(size, scale: scale) }
                 }
             }
         }
-        .onHover { inside in
-            hoveringCanvas = inside
-            if inside { wakeActionBar(byPointer: true) } else { scheduleActionBarFade() }
+        .overlay(alignment: .topLeading) {
+            // It says what the picture is, so it comes and goes with the frame, not with the press.
+            if model.beforeShown { HintChip("Before", tokens).padding(Scale.Space.m).allowsHitTesting(false) }
         }
+        .onHover { hoveringCanvas = $0 }
         .onAppear { scroll.start(model) }
         .onDisappear {
             scroll.stop()
-            fadeTask?.cancel()
-            fadeTask = nil
+            press(false)
             if handCursor != .none {
                 NSCursor.pop()
                 handCursor = .none
             }
         }
-        .onChange(of: model.barPoke) { _, _ in wakeActionBar(byPointer: false) }
+        .onChange(of: pressing) { _, down in press(down) }
         .onChange(of: model.spaceHeld) { _, _ in syncCursor() }
         .onChange(of: panning) { _, _ in syncCursor() }
         .onChange(of: hoveringCanvas) { _, _ in syncCursor() }
@@ -213,9 +210,20 @@ struct CanvasView: View {
                             },
                         isEnabled: pannable
                     )
+                    .simultaneousGesture(
+                        DragGesture(minimumDistance: 0)
+                            .updating($pressing) { _, down, _ in down = true }
+                            .onChanged { drag in
+                                // A drag is not a hold.
+                                if !holding, hypot(drag.translation.width, drag.translation.height) > 4 { holdTask?.cancel() }
+                            },
+                        isEnabled: holdable
+                    )
                     // Beside the drag, so neither waits for the other.
                     .simultaneousGesture(
                         SpatialTapGesture(count: 2).onEnded { tap in
+                            // A press that showed Before is not half of a double-click.
+                            guard -heldAt.timeIntervalSinceNow > NSEvent.doubleClickInterval else { return }
                             focus.wrappedValue = .photo
                             model.zoomToggle(px: tap.location.x - size.width / 2, py: tap.location.y - size.height / 2)
                         }
@@ -309,115 +317,6 @@ struct CanvasView: View {
             model.split ? "before and after split" : nil, item.edited ? "edited" : nil,
         ]
         .compactMap { $0 }.joined(separator: ", ")
-    }
-
-    /// The floating action bar: a Liquid Glass capsule over the photo (owner, 2026-12-13; S14 §2.13 item 2).
-    private var actionBar: some View {
-        HStack(spacing: Scale.Space.xs / 2) {
-            flagChip
-            barDivider
-            barButton("Undo", "arrow.uturn.backward", key: "edit.undo") { model.undo() }.focused(focus, equals: .actionBar)
-            barButton("Redo", "arrow.uturn.forward", key: "edit.redo") { model.redo() }
-            barText(Text("Reset")) { model.resetAll() }
-                .disabled(!model.canReset)
-                .accessibilityLabel(Text(verbatim: "Reset to original"))
-                .help(Text(verbatim: EditView.tip("Reset to original", "edit.reset_all", model.app.router) + " · Undo brings the edit back"))
-            barDivider
-            // Off only once the loading shows: these flicker on every photo otherwise. The model refuses them meanwhile.
-            barButton("Zoom out", "minus.magnifyingglass", key: "view.zoom_out") { model.zoomOut() }
-                .disabled(zoomOff || (model.canZoom && !model.canZoomOut))
-            barText(Text(verbatim: model.zoomLabel).monospacedDigit(), minWidth: 44) { model.zoomToggle() }
-                .accessibilityLabel(Text(verbatim: "Zoom: \(model.zoomLabel)"))
-                .help(Text(verbatim: "Fit ↔ 100 % (Z, or double-click the photo) · ⌘-scroll or pinch to zoom, drag or scroll to pan"))
-                .disabled(zoomOff)
-            barButton("Zoom in", "plus.magnifyingglass", key: "view.zoom_in") { model.zoomIn() }
-                .disabled(zoomOff)
-            // No Before button: the rail's split shows before and after (owner 2026-12-14); `\` still holds Before.
-            barDivider
-            barButton("Copy edits", "doc.on.doc", key: "edit.copy") { model.copyEdits() }.disabled(model.hash == nil)
-            barButton(
-                "Paste edits…", "doc.on.clipboard", key: "edit.paste_picker",
-                help: EditView.tip("Paste edits…", "edit.paste_picker", model.app.router) + " · ⌘V pastes last groups"
-            ) { model.app.paste() }
-                .disabled(model.controlsOff || model.app.batchRunning)
-            barButton(
-                "Apply previous photo's edits", "arrow.uturn.forward.square", key: "edit.apply_previous",
-                help: EditView.tip("Apply previous photo's edits", "edit.apply_previous", model.app.router)
-                    + " · leaves what you copied alone"
-            ) { model.app.applyPrevious() }
-                .disabled(model.controlsOff || model.app.batchRunning || model.app.previousPhoto == nil)
-            let n = model.app.editTargets.count
-            if n > 1 {
-                let off = model.controlsOff || model.app.batchRunning
-                Group {
-                    barText(Text(verbatim: "Apply to \(n) selected")) { model.app.applyPicker() }
-                        .help(Text(verbatim: "Apply current edits to \(n) selected photos"))
-                    barText(Text(verbatim: "Auto on \(n) selected")) { model.app.autoEdit() }
-                        .help(Text(verbatim: "Auto look on \(n) selected photos (A)"))
-                }
-                .numberRoll(n)
-                .disabled(off)
-                .transition(policy.fade)
-            }
-        }
-        .padding(.horizontal, Scale.Space.s)
-        .padding(.vertical, Scale.Space.xs)
-        .glassBar(policy.backdrop(.actionBar), tokens: tokens)
-        // Keeps the glass readable over a bright photo.
-        .background(tokens(.surface).opacity(0.6), in: .capsule)
-        .disabled(model.current == nil)
-    }
-
-    private var zoomOff: Bool { model.controlsOff || model.cropping || model.picking }
-
-    private var barDivider: some View { Divider().frame(height: Scale.Space.l) }
-
-    private var flagChip: some View {
-        let current = model.currentFlag
-        let (symbol, text, tint): (String, String, Color) =
-            switch current {
-            case .pick: ("checkmark.circle.fill", "Kept", tokens(.success))
-            case .reject: ("xmark.circle.fill", "Rejected", tokens(.danger))
-            case .none: ("flag", "Flag", tokens(.muted))
-            }
-        return Menu {
-            Button("Pick (P)") { if let open = model.current { model.app.flag(.pick, targets: [open]) } }
-            Button("Reject (X)") { if let open = model.current { model.app.flag(.reject, targets: [open]) } }
-            Button("Unflag (U)") { if let open = model.current { model.app.flag(.none, targets: [open]) } }
-        } label: {
-            HStack(spacing: Scale.Space.xs) {
-                Image(systemName: symbol).foregroundStyle(tint)
-                Text(verbatim: text).font(.scale(.label))
-            }
-            .padding(.horizontal, Scale.Space.s)
-            .frame(minHeight: UIPolicy.minimumTarget)
-            .contentShape(.rect)
-        }
-        .menuStyle(.borderlessButton)
-        .menuIndicator(.hidden)
-        .fixedSize()
-        .hoverRow(tokens)
-        .pointerStyle(.link)
-        .accessibilityLabel(Text(verbatim: "Flag: \(text)"))
-        .help(Text(verbatim: "Flag: Pick (P) · Reject (X) · Unflag (U)"))
-    }
-
-    private func barButton(
-        _ label: String, _ symbol: String, key: String? = nil, help: String? = nil, _ action: @escaping () -> Void
-    ) -> some View {
-        Button(label, systemImage: symbol, action: action)
-            .kitButton(.icon(), tokens)
-            .help(Text(verbatim: help ?? EditView.tip(label, key, model.app.router)))
-    }
-
-    private func barText(_ text: Text, minWidth: CGFloat? = nil, _ action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            text.font(.scale(.label)).foregroundStyle(tokens(.text))
-                .padding(.horizontal, Scale.Space.s)
-                .frame(minWidth: minWidth, minHeight: UIPolicy.minimumTarget)
-                .contentShape(.rect)
-        }
-        .ringButton(tokens, cornerRadius: Scale.Radius.medium)
     }
 }
 
@@ -575,17 +474,17 @@ struct PickOverlay: View {
 
 /// The picker's magnifier: the shown frame around the pointer, enlarged, with the exact pixel marked. It follows the
 /// pointer without easing, and sits up and to the right of it unless the photo's edge is in the way.
-private struct PickLoupe: View {
+struct PickLoupe: View {
     let frame: CGImage
     let photo: CGSize
     let at: CGPoint
     let zoom: Double
     let tokens: Tokens
-    static let side: CGFloat = 132
+    var side: CGFloat = 132
     private static let gap: CGFloat = Scale.Space.l
 
     /// Where the loupe's top-left corner goes for a pointer at `at`.
-    static func corner(for at: CGPoint, in photo: CGSize) -> CGSize {
+    static func corner(for at: CGPoint, in photo: CGSize, side: CGFloat = 132) -> CGSize {
         let right = at.x + gap + side <= photo.width
         let up = at.y - gap - side >= 0
         return CGSize(width: right ? at.x + gap : at.x - gap - side, height: up ? at.y - gap - side : at.y + gap)
@@ -603,7 +502,7 @@ private struct PickLoupe: View {
             ctx.stroke(Path(mark.insetBy(dx: -1, dy: -1)), with: .color(tokens(.bg)), lineWidth: 1)
             ctx.stroke(Path(mark), with: .color(tokens(.text)), lineWidth: 1)
         }
-        .frame(width: Self.side, height: Self.side)
+        .frame(width: side, height: side)
         .background(tokens(.photoSurround))
         .clipShape(.circle)
         .overlay { Circle().strokeBorder(tokens(.text), lineWidth: 2) }
@@ -690,62 +589,5 @@ struct SplitPhoto: View {
             @unknown default: break
             }
         }
-    }
-}
-
-/// Over the action bar: the running paste, apply or Auto batch with Cancel (Tauri `TopBar.tsx`), then the last batch's
-/// line with Undo and its skipped photos (Tauri `ActionBar.tsx`). Not animated: a key can start a batch (⌘V).
-struct BatchLine: View {
-    let app: AppModel
-    let tokens: Tokens
-    @State private var details = false
-
-    private func label(_ p: JobProgress) -> String? {
-        switch p.kind {
-        case .pasteBatch: "Pasting…"
-        case .applyPresetBatch: "Applying…"
-        case .autoBatch: "Auto…"
-        default: nil
-        }
-    }
-
-    var body: some View {
-        let running = app.jobs.values.sorted { $0.job < $1.job }.first { label($0) != nil }
-        VStack(spacing: 0) {
-            // A finished batch with nothing skipped is a toast (`runBatch`); the line stays for one that is running,
-            // failed, or has skipped photos to show.
-            let note = app.editBatch.flatMap { $0.report.map { !$0.skipped.isEmpty } ?? ($0.kind == .error) ? $0 : nil }
-            if running != nil || note != nil {
-                Group {
-                    if let running, let text = label(running) {
-                        JobChip(label: text, progress: running, tokens: tokens) { app.cancel(running.job) }
-                    } else if let note {
-                        HStack(spacing: Scale.Space.s) {
-                            NoticeLine(kind(note), note.text, tokens)
-                            if let r = note.report, !r.skipped.isEmpty {
-                                Button("Show details") { details = true }.kitButton(.link, tokens)
-                            }
-                            if let r = note.report, !r.changed.isEmpty, !note.undone {
-                                Button("Undo") { app.undoBatch(inEdit: true) }.kitButton(.link, tokens)
-                            }
-                        }
-                        .font(.scale(.label))
-                        .accessibilityElement(children: .contain)
-                    }
-                }
-                .padding(.horizontal, Scale.Space.m)
-                .padding(.vertical, Scale.Space.xs)
-                .background(tokens(.surface), in: .capsule)
-                .overlay { Capsule().strokeBorder(tokens(.line)).allowsHitTesting(false) }
-                .sheet(isPresented: $details) { SkippedSheet(report: app.editBatch?.report) }
-            }
-        }
-    }
-
-    /// What the line says, as a symbol: skipped photos are a warning; a finished batch that changed some is a success.
-    private func kind(_ note: BatchNote) -> NoticeKind {
-        guard let report = note.report else { return .info }
-        if !report.skipped.isEmpty { return .warning }
-        return report.changed.isEmpty ? .info : .success
     }
 }

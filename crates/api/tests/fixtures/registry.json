@@ -60,6 +60,22 @@
     "kind": "quick"
   },
   {
+    "name": "library_history_rows",
+    "kind": "quick"
+  },
+  {
+    "name": "library_history_go",
+    "kind": "quick"
+  },
+  {
+    "name": "library_history_name",
+    "kind": "quick"
+  },
+  {
+    "name": "library_history_doc",
+    "kind": "quick"
+  },
+  {
     "name": "library_undo_batch",
     "kind": "quick"
   },
@@ -138,6 +154,26 @@
   {
     "name": "export_run",
     "kind": "job"
+  },
+  {
+    "name": "export_sample",
+    "kind": "quick"
+  },
+  {
+    "name": "export_presets",
+    "kind": "quick"
+  },
+  {
+    "name": "export_preset_use",
+    "kind": "quick"
+  },
+  {
+    "name": "export_preset_save",
+    "kind": "quick"
+  },
+  {
+    "name": "export_preset_remove",
+    "kind": "quick"
   },
   {
     "name": "workflow_paste_batch",
@@ -265,6 +301,10 @@
   },
   {
     "name": "preview_crop_frame",
+    "kind": "quick"
+  },
+  {
+    "name": "preview_level_lines",
     "kind": "quick"
   },
   {
@@ -420,6 +460,10 @@
     "kind": "quick"
   },
   {
+    "name": "card_photos",
+    "kind": "quick"
+  },
+  {
     "name": "card_trips_rows",
     "kind": "quick"
   },
@@ -446,6 +490,10 @@
   {
     "name": "backup_check",
     "kind": "job"
+  },
+  {
+    "name": "backup_photos",
+    "kind": "quick"
   },
   {
     "name": "backup_restore_plan",
@@ -493,6 +541,30 @@
   },
   {
     "name": "edit_auto_noise",
+    "kind": "quick"
+  },
+  {
+    "name": "edit_auto",
+    "kind": "quick"
+  },
+  {
+    "name": "edit_auto_take_back",
+    "kind": "quick"
+  },
+  {
+    "name": "edit_auto_replaces",
+    "kind": "quick"
+  },
+  {
+    "name": "edit_auto_batch",
+    "kind": "job"
+  },
+  {
+    "name": "edit_quick_batch",
+    "kind": "quick"
+  },
+  {
+    "name": "edit_prefer_pair",
     "kind": "quick"
   },
   {

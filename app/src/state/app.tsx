@@ -581,7 +581,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
             resize: "Original",
             enlarge: "None",
             name: "{name}",
-            metadata: "all",
+            metadata: "no_gps",
             scope: "all",
             jobs: 2,
             every_version: false,

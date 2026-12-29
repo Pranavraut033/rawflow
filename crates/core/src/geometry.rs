@@ -131,7 +131,7 @@ impl Straighten {
 }
 
 /// Keystone homography strength at slider ±100 (`|kx| + |ky| ≤ 0.6 < 1`, so no singularity on the frame).
-const PERSPECTIVE_MAX_K: f32 = 0.3;
+pub(crate) const PERSPECTIVE_MAX_K: f32 = 0.3;
 /// Threshold below which vertical/horizontal perspective is treated as identity.
 pub(crate) const PERSPECTIVE_EPS: f32 = 1e-4;
 

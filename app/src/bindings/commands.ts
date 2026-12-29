@@ -10,8 +10,12 @@ import type { ApplyPresetBatchReq } from "./ApplyPresetBatchReq";
 import type { ApplyPresetReq } from "./ApplyPresetReq";
 import type { AutoBatchReq } from "./AutoBatchReq";
 import type { AutoDoc } from "./AutoDoc";
+import type { AutoFix } from "./AutoFix";
+import type { AutoReplaces } from "./AutoReplaces";
 import type { Backend } from "./Backend";
 import type { BackupCheckReq } from "./BackupCheckReq";
+import type { BackupPhoto } from "./BackupPhoto";
+import type { BackupPhotosReq } from "./BackupPhotosReq";
 import type { BackupPlan } from "./BackupPlan";
 import type { BackupRestoreApplyReq } from "./BackupRestoreApplyReq";
 import type { BackupRestorePlanReq } from "./BackupRestorePlanReq";
@@ -25,6 +29,7 @@ import type { CardFreePlan } from "./CardFreePlan";
 import type { CardFreePlanReq } from "./CardFreePlanReq";
 import type { CardImportReq } from "./CardImportReq";
 import type { CardImportTripsReq } from "./CardImportTripsReq";
+import type { CardPhoto } from "./CardPhoto";
 import type { CardTripsMergeReq } from "./CardTripsMergeReq";
 import type { CardTripsPlanReq } from "./CardTripsPlanReq";
 import type { CardTripsRows } from "./CardTripsRows";
@@ -47,13 +52,24 @@ import type { CurveEdit } from "./CurveEdit";
 import type { CurveReq } from "./CurveReq";
 import type { Details } from "./Details";
 import type { DetailsReq } from "./DetailsReq";
+import type { EditAutoBatchReq } from "./EditAutoBatchReq";
+import type { EditAutoReplacesReq } from "./EditAutoReplacesReq";
+import type { EditAutoReq } from "./EditAutoReq";
+import type { EditAutoTakeBackReq } from "./EditAutoTakeBackReq";
 import type { EditDoc } from "./EditDoc";
+import type { EditPreferPairReq } from "./EditPreferPairReq";
+import type { EditQuickBatchReq } from "./EditQuickBatchReq";
 import type { EnsureHashedReq } from "./EnsureHashedReq";
 import type { ExplainPlan } from "./ExplainPlan";
 import type { ExplainPlanReq } from "./ExplainPlanReq";
 import type { ExportPlan } from "./ExportPlan";
 import type { ExportPlanReq } from "./ExportPlanReq";
+import type { ExportPresetReq } from "./ExportPresetReq";
+import type { ExportPresetSaveReq } from "./ExportPresetSaveReq";
+import type { ExportPresets } from "./ExportPresets";
 import type { ExportRunReq } from "./ExportRunReq";
+import type { ExportSample } from "./ExportSample";
+import type { ExportSampleReq } from "./ExportSampleReq";
 import type { ExportState } from "./ExportState";
 import type { FineTune } from "./FineTune";
 import type { FineTuneReq } from "./FineTuneReq";
@@ -64,6 +80,8 @@ import type { HashPendingReq } from "./HashPendingReq";
 import type { HashReq } from "./HashReq";
 import type { Histogram } from "./Histogram";
 import type { HistoryEntry } from "./HistoryEntry";
+import type { HistoryNameReq } from "./HistoryNameReq";
+import type { HistoryRow } from "./HistoryRow";
 import type { ImportedReply } from "./ImportedReply";
 import type { InfoSetReq } from "./InfoSetReq";
 import type { InstallOutcome } from "./InstallOutcome";
@@ -73,6 +91,8 @@ import type { JobDone } from "./JobDone";
 import type { JobFailed } from "./JobFailed";
 import type { JobId } from "./JobId";
 import type { JobProgress } from "./JobProgress";
+import type { LevelLinesReq } from "./LevelLinesReq";
+import type { Levelled } from "./Levelled";
 import type { LibraryChanged } from "./LibraryChanged";
 import type { LibraryCopy } from "./LibraryCopy";
 import type { LibraryCopyReq } from "./LibraryCopyReq";
@@ -108,6 +128,7 @@ import type { PhotoNotesReq } from "./PhotoNotesReq";
 import type { PhotoState } from "./PhotoState";
 import type { PhotoVersions } from "./PhotoVersions";
 import type { PickWhiteReq } from "./PickWhiteReq";
+import type { PreferPair } from "./PreferPair";
 import type { PresetEntry } from "./PresetEntry";
 import type { PresetFromEditReq } from "./PresetFromEditReq";
 import type { PresetIdReq } from "./PresetIdReq";
@@ -239,6 +260,26 @@ export function libraryHistory(req: HashReq): Promise<Array<HistoryEntry>> {
   return invoke<Array<HistoryEntry>>("library_history", { req });
 }
 
+/** `library_history_rows` (quick) */
+export function libraryHistoryRows(req: HashReq): Promise<Array<HistoryRow>> {
+  return invoke<Array<HistoryRow>>("library_history_rows", { req });
+}
+
+/** `library_history_go` (quick) */
+export function libraryHistoryGo(req: RestoreReq): Promise<boolean> {
+  return invoke<boolean>("library_history_go", { req });
+}
+
+/** `library_history_name` (quick) */
+export function libraryHistoryName(req: HistoryNameReq): Promise<null> {
+  return invoke<null>("library_history_name", { req });
+}
+
+/** `library_history_doc` (quick) */
+export function libraryHistoryDoc(req: RestoreReq): Promise<EditDoc> {
+  return invoke<EditDoc>("library_history_doc", { req });
+}
+
 /** `library_undo_batch` (quick) */
 export function libraryUndoBatch(req: UndoBatchReq): Promise<BatchReport> {
   return invoke<BatchReport>("library_undo_batch", { req });
@@ -337,6 +378,31 @@ export function exportPlan(req: ExportPlanReq): Promise<ExportPlan> {
 /** `export_run` (job, answers a JobId; progress and result arrive as events) */
 export function exportRun(req: ExportRunReq): Promise<JobId> {
   return invoke<JobId>("export_run", { req });
+}
+
+/** `export_sample` (quick) */
+export function exportSample(req: ExportSampleReq): Promise<ExportSample> {
+  return invoke<ExportSample>("export_sample", { req });
+}
+
+/** `export_presets` (quick) */
+export function exportPresets(): Promise<ExportPresets> {
+  return invoke<ExportPresets>("export_presets", { req: null });
+}
+
+/** `export_preset_use` (quick) */
+export function exportPresetUse(req: ExportPresetReq): Promise<ExportPresets> {
+  return invoke<ExportPresets>("export_preset_use", { req });
+}
+
+/** `export_preset_save` (quick) */
+export function exportPresetSave(req: ExportPresetSaveReq): Promise<ExportPresets> {
+  return invoke<ExportPresets>("export_preset_save", { req });
+}
+
+/** `export_preset_remove` (quick) */
+export function exportPresetRemove(req: ExportPresetReq): Promise<ExportPresets> {
+  return invoke<ExportPresets>("export_preset_remove", { req });
 }
 
 /** `workflow_paste_batch` (job, answers a JobId; progress and result arrive as events) */
@@ -497,6 +563,11 @@ export function previewPickWhite(req: PickWhiteReq): Promise<[number, number]> {
 /** `preview_crop_frame` (quick) */
 export function previewCropFrame(req: PreviewHistogramReq): Promise<CropFrame> {
   return invoke<CropFrame>("preview_crop_frame", { req });
+}
+
+/** `preview_level_lines` (quick) */
+export function previewLevelLines(req: LevelLinesReq): Promise<Levelled> {
+  return invoke<Levelled>("preview_level_lines", { req });
 }
 
 /** `preview_retouch_point` (quick) */
@@ -699,6 +770,11 @@ export function cardTripsPlan(req: CardTripsPlanReq): Promise<TripPlan> {
   return invoke<TripPlan>("card_trips_plan", { req });
 }
 
+/** `card_photos` (quick) */
+export function cardPhotos(req: CardTripsPlanReq): Promise<Array<CardPhoto>> {
+  return invoke<Array<CardPhoto>>("card_photos", { req });
+}
+
 /** `card_trips_rows` (quick) */
 export function cardTripsRows(req: CardTripsRowsReq): Promise<CardTripsRows> {
   return invoke<CardTripsRows>("card_trips_rows", { req });
@@ -732,6 +808,11 @@ export function backupRuns(): Promise<Array<BackupRun>> {
 /** `backup_check` (job, answers a JobId; progress and result arrive as events) */
 export function backupCheck(req: BackupCheckReq): Promise<JobId> {
   return invoke<JobId>("backup_check", { req });
+}
+
+/** `backup_photos` (quick) */
+export function backupPhotos(req: BackupPhotosReq): Promise<Array<BackupPhoto>> {
+  return invoke<Array<BackupPhoto>>("backup_photos", { req });
 }
 
 /** `backup_restore_plan` (quick) */
@@ -792,6 +873,36 @@ export function editAutoLight(req: HashReq): Promise<EditDoc> {
 /** `edit_auto_noise` (quick) */
 export function editAutoNoise(req: HashReq): Promise<EditDoc> {
   return invoke<EditDoc>("edit_auto_noise", { req });
+}
+
+/** `edit_auto` (quick) */
+export function editAuto(req: EditAutoReq): Promise<AutoFix> {
+  return invoke<AutoFix>("edit_auto", { req });
+}
+
+/** `edit_auto_take_back` (quick) */
+export function editAutoTakeBack(req: EditAutoTakeBackReq): Promise<EditDoc> {
+  return invoke<EditDoc>("edit_auto_take_back", { req });
+}
+
+/** `edit_auto_replaces` (quick) */
+export function editAutoReplaces(req: EditAutoReplacesReq): Promise<AutoReplaces> {
+  return invoke<AutoReplaces>("edit_auto_replaces", { req });
+}
+
+/** `edit_auto_batch` (job, answers a JobId; progress and result arrive as events) */
+export function editAutoBatch(req: EditAutoBatchReq): Promise<JobId> {
+  return invoke<JobId>("edit_auto_batch", { req });
+}
+
+/** `edit_quick_batch` (quick) */
+export function editQuickBatch(req: EditQuickBatchReq): Promise<BatchReport> {
+  return invoke<BatchReport>("edit_quick_batch", { req });
+}
+
+/** `edit_prefer_pair` (quick) */
+export function editPreferPair(req: EditPreferPairReq): Promise<PreferPair | null> {
+  return invoke<PreferPair | null>("edit_prefer_pair", { req });
 }
 
 /** `subject_model_available` (quick) */
@@ -891,6 +1002,10 @@ export interface Commands {
   libraryRestore(req: RestoreReq): Promise<boolean>;
   librarySnapshot(req: SnapshotReq): Promise<null>;
   libraryHistory(req: HashReq): Promise<Array<HistoryEntry>>;
+  libraryHistoryRows(req: HashReq): Promise<Array<HistoryRow>>;
+  libraryHistoryGo(req: RestoreReq): Promise<boolean>;
+  libraryHistoryName(req: HistoryNameReq): Promise<null>;
+  libraryHistoryDoc(req: RestoreReq): Promise<EditDoc>;
   libraryUndoBatch(req: UndoBatchReq): Promise<BatchReport>;
   libraryMigrateV1(req: MigrateReq): Promise<JobId>;
   libraryMetadata(req: MetadataReq): Promise<Meta>;
@@ -911,6 +1026,11 @@ export interface Commands {
   libraryExportState(req: HashReq): Promise<ExportState>;
   exportPlan(req: ExportPlanReq): Promise<ExportPlan>;
   exportRun(req: ExportRunReq): Promise<JobId>;
+  exportSample(req: ExportSampleReq): Promise<ExportSample>;
+  exportPresets(): Promise<ExportPresets>;
+  exportPresetUse(req: ExportPresetReq): Promise<ExportPresets>;
+  exportPresetSave(req: ExportPresetSaveReq): Promise<ExportPresets>;
+  exportPresetRemove(req: ExportPresetReq): Promise<ExportPresets>;
   workflowPasteBatch(req: PasteBatchReq): Promise<JobId>;
   workflowApplyPresetBatch(req: ApplyPresetBatchReq): Promise<JobId>;
   workflowAutoBatch(req: AutoBatchReq): Promise<JobId>;
@@ -943,6 +1063,7 @@ export interface Commands {
   previewExplainPair(req: PreviewExplainPairReq): Promise<ArrayBuffer>;
   previewPickWhite(req: PickWhiteReq): Promise<[number, number]>;
   previewCropFrame(req: PreviewHistogramReq): Promise<CropFrame>;
+  previewLevelLines(req: LevelLinesReq): Promise<Levelled>;
   previewRetouchPoint(req: RetouchPointReq): Promise<RetouchPoint>;
   previewRetouchSource(req: RetouchSourceReq): Promise<RetouchSource>;
   previewRetouchMarks(req: RetouchMarksReq): Promise<RetouchMarks>;
@@ -986,6 +1107,7 @@ sharp: number, }>;
   cardFreePlan(req: CardFreePlanReq): Promise<CardFreePlan>;
   cardFreeApply(req: CardFreeApplyReq): Promise<JobId>;
   cardTripsPlan(req: CardTripsPlanReq): Promise<TripPlan>;
+  cardPhotos(req: CardTripsPlanReq): Promise<Array<CardPhoto>>;
   cardTripsRows(req: CardTripsRowsReq): Promise<CardTripsRows>;
   cardTripsMerge(req: CardTripsMergeReq): Promise<CardTripsRows>;
   cardImportTrips(req: CardImportTripsReq): Promise<JobId>;
@@ -993,6 +1115,7 @@ sharp: number, }>;
   libraryTripStatus(req: TripStatusReq): Promise<TripStatus>;
   backupRuns(): Promise<Array<BackupRun>>;
   backupCheck(req: BackupCheckReq): Promise<JobId>;
+  backupPhotos(req: BackupPhotosReq): Promise<Array<BackupPhoto>>;
   backupRestorePlan(req: BackupRestorePlanReq): Promise<RestorePlan>;
   backupRestoreApply(req: BackupRestoreApplyReq): Promise<JobId>;
   libraryTripRename(req: TripRenameReq): Promise<Trip>;
@@ -1005,6 +1128,12 @@ sharp: number, }>;
   libraryNotesSummary(req: LibraryNotesSummaryReq): Promise<{ [key in string]: Severity }>;
   editAutoLight(req: HashReq): Promise<EditDoc>;
   editAutoNoise(req: HashReq): Promise<EditDoc>;
+  editAuto(req: EditAutoReq): Promise<AutoFix>;
+  editAutoTakeBack(req: EditAutoTakeBackReq): Promise<EditDoc>;
+  editAutoReplaces(req: EditAutoReplacesReq): Promise<AutoReplaces>;
+  editAutoBatch(req: EditAutoBatchReq): Promise<JobId>;
+  editQuickBatch(req: EditQuickBatchReq): Promise<BatchReport>;
+  editPreferPair(req: EditPreferPairReq): Promise<PreferPair | null>;
   subjectModelAvailable(): Promise<boolean>;
   clipboardList(): Promise<Array<{ label: string, time: string, doc: EditDoc, pinned: boolean, source?: string, }>>;
   clipboardAdd(req: { doc_json: string, label?: string, photo_name?: string, source_hash?: string, }): Promise<Array<{ label: string, time: string, doc: EditDoc, pinned: boolean, source?: string, }>>;
@@ -1039,6 +1168,10 @@ export const commands: Commands = {
   libraryRestore,
   librarySnapshot,
   libraryHistory,
+  libraryHistoryRows,
+  libraryHistoryGo,
+  libraryHistoryName,
+  libraryHistoryDoc,
   libraryUndoBatch,
   libraryMigrateV1,
   libraryMetadata,
@@ -1059,6 +1192,11 @@ export const commands: Commands = {
   libraryExportState,
   exportPlan,
   exportRun,
+  exportSample,
+  exportPresets,
+  exportPresetUse,
+  exportPresetSave,
+  exportPresetRemove,
   workflowPasteBatch,
   workflowApplyPresetBatch,
   workflowAutoBatch,
@@ -1091,6 +1229,7 @@ export const commands: Commands = {
   previewExplainPair,
   previewPickWhite,
   previewCropFrame,
+  previewLevelLines,
   previewRetouchPoint,
   previewRetouchSource,
   previewRetouchMarks,
@@ -1129,6 +1268,7 @@ export const commands: Commands = {
   cardFreePlan,
   cardFreeApply,
   cardTripsPlan,
+  cardPhotos,
   cardTripsRows,
   cardTripsMerge,
   cardImportTrips,
@@ -1136,6 +1276,7 @@ export const commands: Commands = {
   libraryTripStatus,
   backupRuns,
   backupCheck,
+  backupPhotos,
   backupRestorePlan,
   backupRestoreApply,
   libraryTripRename,
@@ -1148,6 +1289,12 @@ export const commands: Commands = {
   libraryNotesSummary,
   editAutoLight,
   editAutoNoise,
+  editAuto,
+  editAutoTakeBack,
+  editAutoReplaces,
+  editAutoBatch,
+  editQuickBatch,
+  editPreferPair,
   subjectModelAvailable,
   clipboardList,
   clipboardAdd,

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// The right panel of the Edit view: its tabs, keys and Fine-tune list.
+// The right panel of the Edit view: its title, keys and Fine-tune list.
 import AppKit
 import RawflowKit
 import SwiftUI
@@ -21,16 +21,17 @@ extension View {
 struct PanelView: View {
     @Bindable var model: EditModel
     let tokens: Tokens
-    /// The Edit view's focus: the tabs are the right panel's entry stop.
+    /// The Edit view's focus: the title is the right panel's entry stop.
     let focus: FocusState<FocusStop?>.Binding
     let tab: (KeyPress, FocusStop) -> KeyPress.Result
     @FocusState private var at: PanelStop?
     /// Where the focus goes once its section, just opened, is on screen.
     @State private var landing: PanelStop?
+    /// The pointer is over the rows: what comes and goes above them waits.
+    @State private var pointed = false
 
     /// The rows' text size: the wireframe's 12 px body (design/wireframes/v2-edit-compact.html).
     static let fontSize = Scale.Text.label.rawValue
-    static let valueWidth = PanelGrid.value
     static let rowPadding = Scale.Space.m
     /// Tauri's 288 px column (`Edit.tsx`).
     static let width: CGFloat = 288
@@ -39,16 +40,19 @@ struct PanelView: View {
     var body: some View {
         ScrollViewReader { scroller in
             VStack(alignment: .leading, spacing: 0) {
-                // Not off with the controls: the tab can be switched while a photo loads. It is the panel's entry stop.
-                PanelTabBar(selection: $model.panelTab, tokens: tokens, focus: focus)
-                    .padding(.horizontal, Self.rowPadding)
-                    .padding(.vertical, Scale.Space.xs)
+                // Where Tab enters the panel; ↓ goes to the first control.
+                PanelTitle(title: EditTool(model.panelTab).title, tokens: tokens) { PanelActions(model: model, tokens: tokens) }
+                    .rowFocus(focus, equals: .rightPanel, tokens: tokens)
                 if let off = model.offReason { offLine(off) }
                 if model.current != nil {
+                    if model.panelTab != .fineTune, let list = model.autoShown {
+                        AutoResults(model: model, list: list, tokens: tokens).pinnedTop(tokens)
+                    }
                     if model.panelTab == .look { PinnedLook(model: model, tokens: tokens) }
                     if model.panelTab == .fineTune { PinnedHistogram(model: model, tokens: tokens) }
                 }
                 ScrollView { content }
+                    .onHover { pointed = $0 }
                     .task(id: model.reveal) {  // "Go to": the sections open first (`SectionView`), then the row is brought in
                         guard let id = model.reveal else { return }
                         try? await Task.sleep(for: .milliseconds(150))
@@ -111,16 +115,16 @@ struct PanelView: View {
             if let next = PanelStops.header(from: at, by: by, in: model.panelStops) { stand(on: next, scroller) }
         case .leave: focus.wrappedValue = .photo
         case .tab(let i):
-            model.panelTab = PanelTab.allCases[i]
+            model.openTool(EditTool.allCases[i])
             focus.wrappedValue = .rightPanel
         case .region:
             // With Full Keyboard Access, AppKit's own loop reaches what the arrows do not: cards and fields in Look and
-            // Details, and in Fine-tune the buttons, menu and folds. There the tab bar still goes to the next region.
+            // Details, and in Fine-tune the buttons, menu and folds. There the title still goes to the next region.
             if NSApp.isFullKeyboardAccessEnabled, model.panelTab != .fineTune || focus.wrappedValue != .rightPanel {
                 return .ignored
             }
             return tab(press, .rightPanel)
-        case .step, .enter, .reset, nil: return .ignored
+        case .step, .enter, .reset, .name, nil: return .ignored
         }
         return .handled
     }
@@ -172,6 +176,7 @@ struct PanelView: View {
         VStack(alignment: .leading, spacing: 0) {
             if let panel = model.panel {
                 if let notice = model.panelNotice { noticeRow(notice).transition(policy.fade) }
+                PreferOffer(model: model, pointed: pointed, tokens: tokens)
                 ForEach(panel.sections.filter { SectionView.hasVisibleControls($0) }) { section in
                     SectionView(model: model, section: section, tokens: tokens)
                 }

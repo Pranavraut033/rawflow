@@ -9,10 +9,63 @@ import enum RawflowProtocol.JSON
 import struct RawflowProtocol.PanelControl
 import SwiftUI
 
+/// The names of the parts of the light, each centred on its line.
+struct PartNames: View {
+    var token = Token.muted
+    /// The one whose places the photo shows.
+    var lit: Int?
+    let tokens: Tokens
+
+    var body: some View {
+        GeometryReader { geo in
+            ForEach(Array(CurveRow.parts.enumerated()), id: \.element.name) { i, part in
+                Text(verbatim: part.name).font(.scale(.caption))
+                    .foregroundStyle(tokens(lit == nil ? token : lit == i ? .text : .muted)).fixedSize()
+                    .position(x: part.x * geo.size.width, y: geo.size.height / 2)
+            }
+        }
+        .frame(height: Scale.Space.l)
+        .accessibilityHidden(true)
+    }
+}
+
+/// Pointing at a part of the light for a moment lights up its places in the photo; leaving ends it (S15 §3.9).
+private struct LightsParts: ViewModifier {
+    let model: EditModel
+    let onCurve: Bool
+    @State private var width = 0.0
+    @State private var over: Int?
+
+    func body(content: Content) -> some View {
+        content
+            .contentShape(.rect)
+            .onGeometryChange(for: Double.self) { $0.size.width } action: { width = $0 }
+            .onContinuousHover { phase in
+                if case .active(let p) = phase, width > 0 { over = CurveRow.part(at: p.x / width) } else { over = nil }
+            }
+            .task(id: over) {
+                guard let over else { return model.litPart = nil }
+                if model.litPart == nil { try? await Task.sleep(for: .milliseconds(150)) }
+                guard !Task.isCancelled, !model.schedule.inGesture, NSEvent.pressedMouseButtons == 0 else { return }
+                model.litOnCurve = onCurve
+                model.litPart = over
+            }
+            .onDisappear { model.litPart = nil }
+    }
+}
+
+extension View {
+    func lightsParts(_ model: EditModel, onCurve: Bool = false) -> some View {
+        modifier(LightsParts(model: model, onCurve: onCurve))
+    }
+}
+
 struct CurveRow: View {
     @Bindable var model: EditModel
     let control: PanelControl
     let tokens: Tokens
+    /// "?" beside the title.
+    var explain: AnyView?
     /// The point with the keyboard focus.
     @FocusState private var focused: Int?
     @Environment(\.panelFocus) private var panel
@@ -23,6 +76,8 @@ struct CurveRow: View {
     /// A press is on the graph; `removing` when it was the second press on a point, which removed it.
     @State private var pressed = false
     @State private var removing = false
+    /// A press on a waiting point: it becomes a real one only when it is moved.
+    @State private var held: CGPoint?
     /// The last press on a point, for the double press that removes it.
     @State private var last: (index: Int, time: Date)?
 
@@ -34,6 +89,38 @@ struct CurveRow: View {
     /// The graph is drawn in Tauri's 256-unit box: dots, hit radius and dashes scale from it.
     private static let side = 256.0
     private static let hitRadius = 12.0
+    /// The named parts of the light, each with a line and a point that waits on it (S15 §3.9).
+    static let parts: [(name: String, x: Double)] = [
+        ("Blacks", 0.08), ("Shadows", 0.28), ("Midtones", 0.5), ("Highlights", 0.72), ("Whites", 0.92),
+    ]
+
+    /// The brightness a part covers: its borders are half way to the lines beside it, and the outer two reach the ends.
+    static func range(of part: Int) -> [Double] {
+        [
+            part == 0 ? 0 : (parts[part - 1].x + parts[part].x) / 2,
+            part == parts.count - 1 ? 1 : (parts[part].x + parts[part + 1].x) / 2,
+        ]
+    }
+
+    static func part(at x: Double) -> Int { parts.indices.last { range(of: $0)[0] <= x } ?? 0 }
+
+    /// The waiting points: on the line drawn, where no real point is near. Untouched, they are not saved.
+    private static func waiting(_ points: [[Double]], _ samples: [Double]) -> [CGPoint] {
+        guard samples.count > 1 else { return [] }
+        return parts.map(\.x).filter { x in !points.contains { abs($0[0] - x) < 0.06 } }.map { x in
+            CGPoint(x: x, y: min(1, max(0, samples[Int((x * Double(samples.count - 1)).rounded())])))
+        }
+    }
+
+    /// What a drag up and a drag down in a colour's curve lead to.
+    private static func ends(_ channel: CurveChannel) -> (up: String, down: String)? {
+        switch channel {
+        case .luma: nil
+        case .r: ("Red", "Cyan")
+        case .g: ("Green", "Magenta")
+        case .b: ("Blue", "Yellow")
+        }
+    }
 
     private var current: (channel: CurveChannel, name: String, token: Token) {
         Self.channels.first { $0.channel == model.curveChannel } ?? Self.channels[0]
@@ -62,6 +149,7 @@ struct CurveRow: View {
         let shown = model.curveActive.flatMap { points.indices.contains($0) ? points[$0] : nil }
         VStack(alignment: .leading, spacing: Scale.Space.s) {
             PanelSubheader(title: control.label, tokens: tokens) {
+                explain
                 Button("Reset") { model.curveOp(.reset) }
                     .kitButton(.chip(on: false), tokens)
                     .disabled(!canReset)
@@ -69,10 +157,15 @@ struct CurveRow: View {
                     .help(Text(verbatim: "Reset \(ch.name) curve"))
             }
             channels
-            graph(ch, points)
+            VStack(spacing: Scale.Space.xs / 2) {
+                graph(ch, points)
+                // Under the graph, so no name lies over the line or a point.
+                PartNames(lit: model.litPart, tokens: tokens).lightsParts(model, onCurve: true)
+                    .help("Point at a name to see its places in the photo")
+            }
             HStack {
                 Text(verbatim: shown.map { "Input \(Self.to255($0[0])) · Output \(Self.to255($0[1]))" }
-                    ?? "Click to add, drag to shape")
+                    ?? "Drag or click to add")
                     .font(.scale(.caption))
                     .foregroundStyle(tokens(.muted))
                     .monospacedDigit()
@@ -228,6 +321,7 @@ struct CurveRow: View {
         preset: [Double]?, bins: [Int]?, active: Int?
     ) {
         let k = size.width / Self.side
+        let ends = Self.ends(model.curveChannel)
         let box = Path(roundedRect: CGRect(origin: .zero, size: size), cornerRadius: Scale.Radius.medium)
         ctx.fill(box, with: .color(tokens(.bg)))
         ctx.clip(to: box)
@@ -245,12 +339,9 @@ struct CurveRow: View {
             ctx.fill(fill, with: .color(tokens(token).opacity(0.15)))
         }
         var grid = Path()
-        for q in 1...3 {
-            let (x, y) = (size.width * Double(q) / 4, size.height * Double(q) / 4)
-            grid.move(to: CGPoint(x: x, y: 0))
-            grid.addLine(to: CGPoint(x: x, y: size.height))
-            grid.move(to: CGPoint(x: 0, y: y))
-            grid.addLine(to: CGPoint(x: size.width, y: y))
+        for part in Self.parts {
+            grid.move(to: CGPoint(x: part.x * size.width, y: 0))
+            grid.addLine(to: CGPoint(x: part.x * size.width, y: size.height))
         }
         ctx.stroke(grid, with: .color(tokens(.line)), lineWidth: 1)
         var diagonal = Path()
@@ -275,6 +366,22 @@ struct CurveRow: View {
                 if i == 0 { line.move(to: p) } else { line.addLine(to: p) }
             }
             ctx.stroke(line, with: .color(tokens(token)), lineWidth: 2)
+        }
+        if let ends {
+            let inset = Scale.Space.s
+            for (words, at, anchor) in [
+                ("More \(ends.up.lowercased())", CGPoint(x: inset, y: inset), UnitPoint.topLeading),
+                ("More \(ends.down.lowercased())", CGPoint(x: size.width - inset, y: size.height - inset), .bottomTrailing),
+            ] {
+                ctx.draw(Text(verbatim: words).font(.scale(.caption)).foregroundStyle(tokens(.muted)), at: at, anchor: anchor)
+            }
+        }
+        for p in Self.waiting(points, samples) {
+            let r = 4 * k
+            let c = CGPoint(x: p.x * size.width, y: (1 - p.y) * size.height)
+            let dot = Path(ellipseIn: CGRect(x: c.x - r, y: c.y - r, width: 2 * r, height: 2 * r))
+            ctx.fill(dot, with: .color(tokens(.bg)))
+            ctx.stroke(dot, with: .color(tokens(.muted)), lineWidth: 1.5)
         }
         for (i, p) in points.enumerated() {
             let r = (active == i ? 7 : 5.5) * k
@@ -305,13 +412,28 @@ struct CurveRow: View {
                 }
                 last = hit.map { ($0, v.time) }
                 focused = hit
+                if hit == nil,
+                    let p = Self.waiting(points, model.curveSamples).first(where: {
+                        hypot($0.x * size.width - v.startLocation.x, (1 - $0.y) * size.height - v.startLocation.y)
+                            <= Self.hitRadius * size.width / Self.side
+                    })
+                {
+                    held = p
+                    return
+                }
                 model.curveBegin(hit: hit, at: unitPointFlipped(v.startLocation, in: rect))
                 return
+            }
+            if let p = held {
+                guard hypot(v.translation.width, v.translation.height) > 2 else { return }
+                held = nil
+                model.curveBegin(hit: nil, at: p)
             }
             if !removing { model.curveMove(to: unitPointFlipped(v.location, in: rect)) }
         }
         .onEnded { _ in
-            if !removing { model.curveEnd() }
+            if !removing, held == nil { model.curveEnd() }
+            held = nil
             pressed = false
             removing = false
         }

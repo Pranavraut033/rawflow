@@ -157,6 +157,10 @@ fn io_err(e: std::io::Error) -> RenderError {
 pub fn raw_err(e: rawler::RawlerError) -> RenderError {
     match e {
         rawler::RawlerError::Unsupported { .. } => RenderError::DecodeUnsupported,
+        // rawler has no code of its own for this: Nikon's High Efficiency files end here, and they are whole.
+        rawler::RawlerError::DecoderFailed(m) if m.contains("not supported") => {
+            RenderError::DecodeUnsupported
+        }
         rawler::RawlerError::DecoderFailed(_) => RenderError::DecodeCorrupt,
     }
 }

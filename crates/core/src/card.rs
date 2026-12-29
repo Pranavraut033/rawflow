@@ -348,7 +348,7 @@ pub struct RestoreReport {
 }
 
 /// Names (or relative paths, with `recursive`) of files in a remote folder; empty if none.
-fn lsf(dir: &str, recursive: bool) -> Result<BTreeSet<String>, Error> {
+pub(crate) fn lsf(dir: &str, recursive: bool) -> Result<BTreeSet<String>, Error> {
     let mut args = vec!["lsf", "--files-only", dir];
     if recursive {
         args.push("-R");

@@ -12,7 +12,7 @@ use crate::edit::EditError;
 use crate::failpoint;
 use crate::freecard::{self, Outcome, Plan, Skip};
 use crate::index::{self, Index};
-use crate::library::{FolderId, Library, Progress};
+use crate::library::{FileState, FileStep, FolderId, Library, OnFile, Progress};
 use crate::shoot::{self, CardItem, ImportReport};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -349,7 +349,8 @@ struct Known {
     hash: Option<String>,
 }
 
-/// Every photo and video imported into any shoot except `but`, by `(file name, size)`.
+/// Every photo and video imported into any shoot except `but`, by `(file name, size)`. One whose copy is
+/// gone from that shoot is not listed: it counts as new, in the plan as in the import.
 fn imported_except(but: Option<&str>) -> Result<HashMap<(String, u64), Vec<Known>>, TripError> {
     let mut out: HashMap<(String, u64), Vec<Known>> = HashMap::new();
     for s in shoot_names()? {
@@ -357,7 +358,10 @@ fn imported_except(but: Option<&str>) -> Result<HashMap<(String, u64), Vec<Known
             continue;
         }
         let p = peek(&s)?;
-        for ((src, size), hash) in p.files.into_iter().zip(p.hashes) {
+        for (((src, size), hash), local) in p.files.into_iter().zip(p.hashes).zip(p.locals) {
+            if local.is_some_and(|l| !l.exists()) {
+                continue;
+            }
             out.entry((file_name(&src), size))
                 .or_default()
                 .push(Known { src, hash });
@@ -643,6 +647,44 @@ fn media(src: &Path) -> Result<(Vec<Media>, BTreeMap<String, u64>), TripError> {
     Ok((out, shoot::by_extension(other.iter())))
 }
 
+/// A photo on a card, as the Import page shows it before and while it is copied.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+pub struct CardPhoto {
+    /// The file on the card; `FileStep::path` names it so while it is copied.
+    pub path: PathBuf,
+    pub name: String,
+    /// The capture day, `YYYY-MM-DD`, that puts it in a trip.
+    pub day: String,
+    /// The photo and its camera JPEG.
+    pub bytes: u64,
+    /// Imported before: the same estimate by name and size as `PlannedTrip::already`.
+    pub already: bool,
+}
+
+/// The photos on the card at `src` by day, then path; videos are not copied and not listed. Read-only.
+pub fn card_photos(src: &Path) -> Result<Vec<CardPhoto>, TripError> {
+    let (files, _) = media(src)?;
+    let seen = imported_except(None)?;
+    let mut out: Vec<CardPhoto> = files
+        .into_iter()
+        .filter(|m| !m.video)
+        .map(|m| {
+            let key = (file_name(&m.path.display().to_string()), m.size);
+            CardPhoto {
+                already: seen.contains_key(&key),
+                name: key.0,
+                day: ymd(m.day),
+                bytes: m.bytes,
+                path: m.path,
+            }
+        })
+        .collect();
+    out.sort_by(|a, b| (&a.day, &a.path).cmp(&(&b.day, &b.path)));
+    Ok(out)
+}
+
 /// Existing trips with a known last day.
 fn existing_trips() -> Result<Vec<(String, i64)>, TripError> {
     let mut out = Vec::new();
@@ -789,6 +831,19 @@ pub fn import(
     progress: &dyn Fn(Progress),
     cancel: &AtomicBool,
 ) -> Result<TripsReport, TripError> {
+    import_steps(src, root, sels, progress, &|_, _, _| {}, cancel)
+}
+
+/// `import` that also says when each photo is copied and when its copy is checked. A photo another trip holds is
+/// `Already` when its trip's turn comes.
+pub fn import_steps(
+    src: &Path,
+    root: &Path,
+    sels: &[TripSel],
+    progress: &dyn Fn(Progress),
+    on_file: OnFile,
+    cancel: &AtomicBool,
+) -> Result<TripsReport, TripError> {
     // name → day ranges, in first-seen order
     let mut order: Vec<String> = Vec::new();
     let mut ranges: HashMap<String, Vec<(i64, i64)>> = HashMap::new();
@@ -837,11 +892,12 @@ pub fn import(
     // `mine` is every file in the trip's days, `take` those not held by another shoot and not
     // already claimed by an earlier name of this import.
     let mut claimed: HashSet<&Path> = HashSet::new();
-    let mut work: Vec<(Vec<&Media>, HashSet<&Path>)> = Vec::new();
+    // `held`: the photos another shoot holds
+    let mut work: Vec<(Vec<&Media>, HashSet<&Path>, Vec<&Path>)> = Vec::new();
     for name in &order {
         let elsewhere = imported_except(Some(name))?;
         let mine: Vec<&Media> = files.iter().filter(|m| in_trip(name, m)).collect();
-        let mut take = HashSet::new();
+        let (mut take, mut held) = (HashSet::new(), Vec::new());
         for m in &mine {
             if claimed.contains(m.path.as_path()) {
                 continue;
@@ -849,13 +905,15 @@ pub fn import(
             let key = (file_name(&m.path.display().to_string()), m.size);
             if !same_as_known(m, elsewhere.get(&key))? {
                 take.insert(m.path.as_path());
+            } else if !m.video {
+                held.push(m.path.as_path());
             }
         }
         claimed.extend(mine.iter().map(|m| m.path.as_path()));
-        work.push((mine, take));
+        work.push((mine, take, held));
     }
     let mut needs = Vec::new();
-    for (dir, (mine, take)) in dirs.iter().zip(&work) {
+    for (dir, (mine, take, _)) in dirs.iter().zip(&work) {
         let photos = mine
             .iter()
             .filter(|m| !m.video && take.contains(m.path.as_path()))
@@ -865,7 +923,7 @@ pub fn import(
     shoot::check_space(&needs)?;
     let grand: u64 = work
         .iter()
-        .map(|(mine, take)| {
+        .map(|(mine, take, _)| {
             mine.iter()
                 .filter(|m| !m.video && take.contains(m.path.as_path()))
                 .count() as u64
@@ -877,7 +935,7 @@ pub fn import(
         cancelled: false,
         left_out,
     };
-    for ((name, dir), (mine, take)) in order.iter().zip(dirs).zip(work) {
+    for ((name, dir), (mine, take, held)) in order.iter().zip(dirs).zip(work) {
         if rep.cancelled || cancel.load(Ordering::Relaxed) {
             rep.cancelled = true;
             rep.trips.push(TripImport {
@@ -897,6 +955,16 @@ pub fn import(
                 .filter(|m| m.video == video && !take.contains(m.path.as_path()))
                 .count() as u64
         };
+        for p in held {
+            let step = FileStep {
+                path: p.to_path_buf(),
+                state: FileState::Already,
+                hash: None,
+                version: None,
+                reason: None,
+            };
+            on_file(step, base, grand);
+        }
         let dir = std::path::absolute(&dir)?;
         if take.is_empty() && !exists(name) {
             // nothing to copy: no empty trip (it would take joins and become the newest shoot)
@@ -931,6 +999,7 @@ pub fn import(
                     current: p.current,
                 })
             },
+            &|step, done, _| on_file(step, base + done, grand),
             cancel,
         )?;
         base += mine

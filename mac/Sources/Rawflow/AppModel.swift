@@ -86,6 +86,8 @@ final class AppModel {
     @ObservationIgnored private var tripsAsked = 0
     @ObservationIgnored private var tripsShown = 0
     var selection = Selection()
+    /// How large Library's grid shows a photo.
+    var thumbSize = ThumbSize()
     var presets: [PresetEntry] = []
     var learningMode = true
     /// "Cannot use this folder" (Tauri `Library.tsx`): the core's message.
@@ -109,6 +111,10 @@ final class AppModel {
     private static let log = Logger(subsystem: "rawflow", category: "app")
     /// The edit document copied in Edit (⌘C), for Paste there and in Library (Tauri `clipboard`).
     var copied: JSON?
+    /// The hash of the photo `copied` came from, for its name in History.
+    @ObservationIgnored var copiedFrom: String?
+    /// What "Apply to N photos" puts on them: a History step, or nil for the open photo's edit.
+    @ObservationIgnored var applying: JSON?
     /// Persisted local clipboard history (pinned first, then most recent first).
     var clipboard: [ClipboardEntry] = []
     /// The history's thumbnails by photo hash (`clipboardThumbnail`).
@@ -119,6 +125,8 @@ final class AppModel {
     @ObservationIgnored var copying: Task<Void, Never>?
     /// A batch (paste, apply, Auto) is running; another does not start meanwhile and its buttons are off.
     var batchRunning = false
+    /// The photos a running Auto batch measures: the open one takes no change until its new edit is read.
+    var batchKeys: Set<ItemKey> = []
     /// What the running batch does, in words.
     var batchDoing = ""
     /// Edit's own last batch line, apart from Library's `batch` (Tauri keeps it in `Edit.tsx`).
@@ -144,6 +152,7 @@ final class AppModel {
     func attach(_ client: ServeClient) { self.client = client }
 
     @ObservationIgnored private(set) lazy var edit = EditModel(app: self)
+    @ObservationIgnored private(set) lazy var quick = QuickEditModel(app: self)
     @ObservationIgnored private(set) lazy var card = CardModel(app: self)
     /// The Presets view's state (`presets` above is the Edit panel's list).
     @ObservationIgnored private(set) lazy var presetShelf = PresetsModel(app: self)
@@ -153,6 +162,12 @@ final class AppModel {
     @ObservationIgnored private(set) lazy var extras = ExtrasModel(app: self)
     @ObservationIgnored private(set) lazy var backUp = BackUpModel(app: self)
     @ObservationIgnored private(set) lazy var backups = BackupsModel(app: self)
+
+    // Settings: its open tab, the row a link leads to, and two stored choices.
+    var settingsTab = SettingsTab.general
+    var settingsRow: SettingsRow?
+    var importStyle = ImportPageStyle.cupboard
+    var showsBackingUp = false
 
     var view: AppView { nav.view }
     /// A click opened this view, not a key: only then does it fade in.
@@ -214,7 +229,10 @@ final class AppModel {
     /// The library over a running serve: at the start, and again after a restore.
     func openUp(_ client: ServeClient) async {
         do {
-            if case .string(let theme)? = try await client.settingsGet()["theme"] { themeSetting = theme }
+            let settings = try await client.settingsGet()
+            if case .string(let theme)? = settings["theme"] { themeSetting = theme }
+            if case .string(let id)? = settings["import_style"], let style = ImportPageStyle(rawValue: id) { importStyle = style }
+            if case .bool(let on)? = settings["show_backup"] { showsBackingUp = on }
             phase = .loading("Bringing in your edits from rawflow 1…")
             // Progress arrives as `job_progress`; the call returns at the job's end.
             let result = try await client.waitJob(try await client.libraryMigrateV1(MigrateReq(dryRun: false)))
@@ -222,8 +240,9 @@ final class AppModel {
             if case .bool(let on)? = try await client.settingsGet()["learning_mode"] { learningMode = on }
             await presetShelf.readLists()
             await openLibrary()
-            // Nothing to say (no v1 data) goes straight in, as Tauri does.
-            if case .migrate(let r)? = result, r.shoots > 0 || r.photos > 0 || !r.skipped.isEmpty {
+            // Nothing to say goes straight in: no v1 data, or only the trips this library imported itself, which v1's
+            // index also lists.
+            if case .migrate(let r)? = result, !r.skipped.isEmpty || (r.shoots > 0 && folders.isEmpty) {
                 phase = .migrated(r)
             } else {
                 phase = .ready
@@ -269,6 +288,7 @@ final class AppModel {
             Task { try? await client.previewClose(PreviewCloseReq(session: session)) }
         }
         edit = EditModel(app: self)
+        quick = QuickEditModel(app: self)
         card = CardModel(app: self)
         presetShelf = PresetsModel(app: self)
         export = ExportModel(app: self)
@@ -284,7 +304,8 @@ final class AppModel {
         (thumbs, lastThumbs, failedThumbs) = ([:], [:], [])
         selection = Selection()
         (batch, editBatch, notice, toasts) = (nil, nil, nil, [])
-        (copied, clipboard, clipboardThumbs, clipboardError) = (nil, [], [:], nil)
+        (copied, copiedFrom, applying) = (nil, nil, nil)
+        (clipboard, clipboardThumbs, clipboardError) = ([], [:], nil)
     }
 
     /// Goes through the app delegate, which waits for serve's clean exit (`shutdown`).
@@ -295,6 +316,7 @@ final class AppModel {
     /// Quit (S14 §2.9 item 2): a pending nudge commit goes first, then stdin closes and the app waits up to 12 s
     /// for serve to exit before SIGTERM. With `--perf`, one JSON summary line goes to stdout (S14 §4).
     func shutdown() async {
+        await quick.settle()
         await edit.shutdownFlush()
         if let perf {
             let line = perf.summary(serveStartMs: await client?.startMs) + "\n"
@@ -308,6 +330,8 @@ final class AppModel {
         switch event {
         case .serve(.jobProgress(let p)):
             jobs[p.job] = p
+            if p.kind == .cardImportTrips { card.film?.reel.apply(p.files ?? []) }
+            if p.kind == .exportRun { export.progress(p) }
         case .serve(.jobDone(let d)):
             jobs[d.job] = nil  // the waiting call gets the job's result
             flow.changed()
@@ -338,6 +362,7 @@ final class AppModel {
             reloadSoon()
             flow.changedSoon()
             edit.libraryChanged(c)
+            quick.libraryChanged(c)
         case .serve(.settingsChanged(let changed)):
             if changed.keys.contains(where: ["favourite_presets", "hidden_presets"].contains) {
                 edit.requeryPresets()
@@ -464,6 +489,7 @@ final class AppModel {
     func go(_ next: AppView) {
         viewByPointer = startedByPointer
         nav.go(next)
+        forgetBackingUp()
         if next == .edit { openCursor() }
     }
     func back() {
@@ -475,6 +501,11 @@ final class AppModel {
             if itemsLoading { await loadItems() }
             if view == .edit { openCursor() }
         }
+    }
+
+    /// Back does not lead to a page that is hidden now.
+    func forgetBackingUp() {
+        if !backingUpShown { nav.forget([.backUp, .backups]) }
     }
 
     func cancel(_ job: JobId) {
@@ -509,7 +540,6 @@ final class AppModel {
     }
 
     func perform(_ action: String, key: String = "") {
-        if view == .edit { edit.pokeActionBar() }
         if view == .library, Self.libraryActions.contains(action) { return library(action, key: key) }
         // The selection is the library's, shared with the filmstrip; ⇧ arrows need an open photo to start from.
         if view == .edit, ["select.all", "select.none", "select.extend"].contains(action) {

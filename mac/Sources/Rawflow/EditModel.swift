@@ -29,18 +29,23 @@ final class EditModel {
     /// Counts committed document changes (a commit, history, Auto), not drag ticks: the Explain popover refreshes on it.
     var docStamp = 0 {
         didSet {
+            if case .step = hovering { hover(nil) }  // the step under a resting pointer is shown over the edit before
             notesSoon()
             closeupsSoon()
             focusMapSoon()
             fetchMarks()
             fetchMaskMarks()
+            autoDocChanged()
+            handSoon()
         }
     }
     var frame: CGImage?
     var baseThumb: NSImage?
     var opening = false
     var showBefore = false
-    /// The before/after split mode (key Y, the rail's split button): the before frame left of the divider, the
+    /// The frame on screen is the photo before its edits.
+    private(set) var beforeShown = false
+    /// The before/after split mode (key Y, the split button beside Before): the before frame left of the divider, the
     /// after frame right of it (S03 §2 row 18). The before toggle stays; turning one on turns the other off.
     var split = false
     var splitGeometry = SplitGeometry()
@@ -50,8 +55,19 @@ final class EditModel {
     /// The histogram's clipping switches: the render marks the highlights or shadows that clip (`PreviewRenderReq`).
     var clipHighlights = false { didSet { if clipHighlights != oldValue { invalidate() } } }
     var clipShadows = false { didSet { if clipShadows != oldValue { invalidate() } } }
-    var history: [(entry: HistoryEntry, label: String)] = []
+    /// The History list as the core gives it, newest first; nil until read.
+    var history: [HistoryRow]?
+    /// The part of the light (`CurveRow.parts`) whose places the photo shows, while the pointer is on its name.
+    var litPart: Int? { didSet { if litPart != oldValue { invalidate() } } }
+    /// It is a name under the curve: the part is of what the curve starts from, not of the finished photo.
+    @ObservationIgnored var litOnCurve = false
     var historyError: String?
+    @ObservationIgnored var historyAsks = 0
+    /// The folded steps that are open, by `HistoryRow.key`.
+    var openSteps: Set<Int> = []
+    /// The History step whose name is being typed.
+    var naming: StepNaming?
+    @ObservationIgnored var namingTask: Task<Void, Never>?
     var banner: String?
     var offline = false
     var sweeping = false
@@ -64,7 +80,7 @@ final class EditModel {
     /// A pending photo is being read (hashed) before it can be edited.
     var reading = false
     /// The right column's tab; kept across photos. Fine-tune shows each field's total over the preset.
-    var panelTab: PanelTab = .look {
+    var panelTab: PanelTab = .fineTune {
         didSet {
             guard panelTab != oldValue else { return }
             if panelTab == .details { closeupsSoon() }
@@ -89,14 +105,16 @@ final class EditModel {
     /// Sections whose "More" is open: kept for the app run, never stored (S10-A21).
     var moreOpen: Set<String> = []
     /// The open sections and Photo notes, kept for the app run. Light, White balance and Colour start open. "look" is the
-    /// Look tab's Strength and the others are the Details groups: always in here, though Close-ups has its own `closeupsOpen`.
+    /// Look tab's Strength and the others are the Details groups: always in here, though Close-ups has its own `closeupsOpen`. "All details" starts closed.
     var openSections: Set<String> = [
         "look", "light", "wb", "colour", DetailsPanel.closeups, DetailsPanel.description, DetailsPanel.important,
-        DetailsPanel.all,
     ]
     /// The white balance picker is on: a click on the photo picks (S10 §2.5).
     var picking = false {
-        didSet { if picking != oldValue, viewPos != .fit { invalidate() } }  // Fit while it is on, the view after
+        didSet {
+            if picking { hover(nil) }  // the click is on the photo itself
+            if picking != oldValue, viewPos != .fit { invalidate() }  // Fit while it is on, the view after
+        }
     }
     /// How much the picker's loupe enlarges the photo under the pointer; scroll changes it.
     var pickZoom = 6.0
@@ -135,6 +153,10 @@ final class EditModel {
     var locked = false
     /// The menu ratio the free frame has or snapped to (`CropNudge.ratio`); nil is "Free".
     var matchedRatio: String?
+    /// The crop tool's lines: Draw a line and Guided.
+    var level = LevelState()
+    /// `DocPath.geometryKey` of the uncropped frame on screen: where a line is on it holds for that geometry only.
+    private(set) var shownGeometry: String?
     /// Lock on Free keeps the shape the frame had when Lock went on.
     var lockFrac: Double?
     /// Controls changed since the last commit; counted when the commit changes the photo (S10-A22).
@@ -166,7 +188,10 @@ final class EditModel {
     private var before = BeforeTracker<BeforeKey>()
     /// Counts document changes made here (edits, undo, redo, restore); a re-read that started before one is
     /// dropped, so it never puts back a document older than one already shown.
-    var docVersion = 0
+    var docVersion = 0 {
+        // Before stays on after a click on its button, so a change must end it, or a slider would seem to do nothing.
+        didSet { if showBefore, docVersion != oldValue { showBefore = false } }
+    }
     /// Bumped by every document change that is not the curve's own (open, history, Auto, a slider); a curve reply
     /// asked of an older epoch, or of another photo, is dropped.
     var epoch = EditEpoch()
@@ -193,6 +218,7 @@ final class EditModel {
         if current == nil { return Self.chooseText }
         if reading { return "Reading this photo…" }
         if hash == nil { return "This photo's file is not available." }
+        if let key = current?.key, app.batchKeys.contains(key) { return "This photo is being changed with the others…" }
         switch stored {
         case .newer: return "This photo's edits are from a newer version, so the controls are off."
         case .unreadable:
@@ -215,7 +241,14 @@ final class EditModel {
     private(set) var openFailure: String?
     /// The Auto button whose request is running.
     var autoEditing: AutoEdit?
-    enum AutoEdit { case light, noise }
+    enum AutoEdit: Equatable { case fix(AutoScope), back(AutoPartId) }
+    /// What the last Auto did (`autoShown`), and the hand-set values each Auto button would replace.
+    var autoList: AutoList?
+    var autoHand: [AutoScope: AutoReplaces] = [:]
+    @ObservationIgnored var handTimer: Task<Void, Never>?
+    /// "Which do you prefer?" while its sheet is open, and whether Fine-tune offers it (nil: not asked yet).
+    var prefer: PreferModel?
+    var offer: Bool?
     /// The photo Auto is picking a look for; the next photo's Auto may start meanwhile.
     var autoHash: String?
     /// Auto look, light and noise steps on the way, those of photos left since too.
@@ -240,6 +273,7 @@ final class EditModel {
         autoReason = state.lookSource == "auto" ? state.reason : nil
         requeryPresets()
         refreshFine()
+        handSoon()
     }
 
     /// The Details tab's rows (`library_details`) of the photo shown; nil until read, and cleared on a photo switch.
@@ -322,6 +356,8 @@ final class EditModel {
 
     /// Before quit: the commit as `flush`, and the ticker stops.
     func shutdownFlush() async {
+        endNaming(save: true)
+        await namingTask?.value
         await flush()
         ticker.run(false)
     }
@@ -366,13 +402,15 @@ final class EditModel {
 
     /// The open photo's document, offline state and history.
     func rereadPhoto() async {
-        guard phase == .ready, let client, let hash, !schedule.editing, !uncommitted, !masksPending else { return }
+        // Auto brings its own answer; its edit read here first would look like a change made meanwhile.
+        guard phase == .ready, let client, let hash, !schedule.editing, !uncommitted, !masksPending, autoEditing == nil else { return }
         let version = docVersion
         do {
             let state = try await client.libraryState(HashReq(hash: hash))
             let list = await readVersions()
             // The user may have started an edit, or undone one, while the state was on its way.
-            guard !schedule.editing, !uncommitted, !masksPending, hash == self.hash, version == docVersion else { return }
+            guard !schedule.editing, !uncommitted, !masksPending, autoEditing == nil, hash == self.hash, version == docVersion
+            else { return }
             let before = doc
             take(state, list)
             if doc != before { invalidate() }
@@ -387,6 +425,7 @@ final class EditModel {
     func open(_ item: Item) async {
         guard let client else { return }
         endRename(save: true)
+        endNaming(save: true)
         // First, so the crop is kept, a gesture ends and what waits is saved while the old photo is still the open one.
         afterCrop = nil
         keepCropNow()
@@ -417,7 +456,7 @@ final class EditModel {
         if let session { try? await client.previewClose(PreviewCloseReq(session: session)) }
         current = item
         hash = item.key.hash
-        showBefore = false  // a held `\` ends with the photo it was held on
+        (showBefore, beforeShown) = (false, false)  // a held `\` ends with the photo it was held on
         touched = []
         stored = .unread
         autoReason = nil
@@ -436,6 +475,7 @@ final class EditModel {
         refusedInfo = [:]
         infoError = nil
         openings += 1
+        autoEditing = nil  // an Auto still running is for the photo left
         frame = nil
         histogram = nil
         focusTimer?.cancel()
@@ -445,7 +485,7 @@ final class EditModel {
         notesFailed = false
         tried = nil
         resetCloseups()
-        history = []
+        (history, historyError, openSteps) = (nil, nil, [])
         versions = nil
         deletingVersion = nil
         banner = nil
@@ -572,7 +612,7 @@ final class EditModel {
         viewport = next
         hoverFrame = nil  // rendered for the old viewport
         invalidate()
-        if let id = hovering { hover(id) }
+        if let hovering { hover(hovering) }
     }
 
     /// The `preview::View` of a render: fit to `width × height` device pixels.
@@ -580,8 +620,6 @@ final class EditModel {
         RawflowProtocol.View(center: [0.5, 0.5], viewport: [width, height], zoom: .fit)
     }
 
-    /// Bumped on any key or tool change so the Edit action bar wakes immediately.
-    var barPoke = 0
     /// Space is held on the canvas: shows the hand tool and drags pan even when another tool is active.
     var spaceHeld = false
     /// The keyboard is in the panel of Crop, Retouch or Masks, where Space presses the focused button.
@@ -626,6 +664,8 @@ final class EditModel {
         let (text, shown, before, uncropped) = (doc.text(), shownPos, showBefore, self.uncropped)
         let (clipH, clipS) = (clipHighlights, clipShadows)
         let shownMask = shownMask
+        let tones = dragging ? nil : litPart.map { CurveRow.range(of: $0) }
+        let onCurve = tones != nil && litOnCurve
         let people = shownMask.map { MaskLayout.findsPeople(masks[$0]) } ?? false
         let view = wire(shown)
         let geometry = uncropped ? DocPath.geometryKey(doc) : nil
@@ -643,9 +683,12 @@ final class EditModel {
                 let result = try await client.previewRender { id in
                     PreviewRenderReq(
                         before: before, clipHighlights: clipH, clipShadows: clipS, docJson: text, dragging: dragging,
-                        requestId: id, session: session, showMask: shownMask, uncropped: uncropped, view: view)
+                        requestId: id, session: session, showMask: shownMask, showTones: tones, tonesBeforeCurve: onCurve,
+                        uncropped: uncropped, view: view)
                 }
-                draw(result, dragging: dragging, input: input, shown: shown, space: await space, before: before, people: people)
+                draw(
+                    result, dragging: dragging, input: input, shown: shown, space: await space, geometry: geometry,
+                    before: before, people: people)
             } catch ServeError.ipc(let err) where err.code == .ePreviewSession {
                 if self.session == session { await reopenSession() }
             } catch {
@@ -679,13 +722,15 @@ final class EditModel {
 
     /// `people`: the masks drawn include the shown one, which looks for people.
     private func draw(
-        _ result: FrameResult, dragging: Bool, input: Double?, shown: ViewPos, space: CropFrame?, before: Bool, people: Bool
+        _ result: FrameResult, dragging: Bool, input: Double?, shown: ViewPos, space: CropFrame?, geometry: String?,
+        before: Bool, people: Bool
     ) {
         guard let copied = result.frames, let f = copied.frames.first,
             lanes.admit(session: f.session, kind: f.kind, requestId: f.requestId),
             let image = Self.image(copied, f)
         else { return }
         frame = image
+        if beforeShown != before { beforeShown = before }
         if !before {  // the before frame has no masks
             if skippedMasks != f.skippedMasks { skippedMasks = f.skippedMasks }
             if f.nobodyFound, !nobodyFound { nobodyFound = true }
@@ -694,6 +739,7 @@ final class EditModel {
         if !laidStrokes.isEmpty, !masksPending { laidStrokes = [] }
         let turned = cropping && cropTurned && space != nil && shownCrop != nil && space?.aspect != shownCrop?.aspect
         shownCrop = space
+        shownGeometry = geometry
         if turned { refitTurned() }
         drawnPos = shown
         reopening = false
@@ -742,7 +788,7 @@ final class EditModel {
                 let result = try await client.previewRender { id in
                     PreviewRenderReq(
                         before: true, clipHighlights: false, clipShadows: false, docJson: text, dragging: false,
-                        requestId: id, session: session, showMask: nil, uncropped: uncropped, view: view)
+                        requestId: id, session: session, showMask: nil, showTones: nil, uncropped: uncropped, view: view)
                 }
                 if drawBefore(result) { before.drawn(key) } else { before.failed(key) }
             } catch {
@@ -843,6 +889,7 @@ final class EditModel {
         picking = false
         geometryMoving = false
         explainClose()
+        (autoList, autoHand) = (nil, [:])
         epoch.bump()
     }
 
@@ -1008,7 +1055,7 @@ final class EditModel {
     @ObservationIgnored var versionTask: Task<Void, Never>?
     /// Undo, reset and preset steps on the way: a version command among them could show the wrong edit.
     @ObservationIgnored var wholeEdits = 0
-    /// The version whose chip is a text field, and what is typed there.
+    /// The version being renamed, and what is typed there.
     var renamingVersion: Int?
     var versionDraft = ""
     /// The version the delete dialog asks about.
@@ -1022,7 +1069,7 @@ final class EditModel {
     /// Preset id → its card drawn on this photo; a card keeps its old image until the new one comes.
     var lookThumbs: [String: CGImage] = [:]
     var lookThumbsFailed: Set<String> = []
-    /// The hovered preset on the whole photo, drawn over the main frame while the pointer is on its card.
+    /// The hovered preset or History step on the whole photo, drawn over the main frame while the pointer is on it.
     var hoverFrame: CGImage?
     /// The "Find a preset" field takes focus (key `go.preset_search`).
     var searchFocus = false
@@ -1030,7 +1077,8 @@ final class EditModel {
     /// Thumbs and hover keep their own drop rules, apart from the main lane's.
     var lookLanes = LaneFilter()
     var hoverLanes = LaneFilter()
-    var hovering: String?
+    var hovering: Hover?
+    enum Hover: Equatable { case look(String), step(Int) }
     var thumbTimer: Task<Void, Never>?
 
     var explain: Explain?

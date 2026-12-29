@@ -164,10 +164,12 @@ JSON fields: `hash`, `changed` (`false` when the edit was already the same), `ed
 | `rawflow edit undo <photo>` | Steps back one edit |
 | `rawflow edit redo <photo>` | Steps forward one edit |
 | `rawflow edit snapshot <photo> --label <text>` | Keeps the current edit in History under a name of 1 to 80 characters; undo and redo skip it |
-| `rawflow edit history <photo>` | Prints `history[]`, newest first; each entry has a `seq`, `origin`, `label`, `created_at`, `is_cursor` (where undo is now), `pinned` and its `document` |
+| `rawflow edit history <photo>` | Prints `rows[]`, the list as the app shows it (`title`, `old`, `new`, `detail`, `name`, `is_current`, `is_later`, folded `steps`), and `history[]`, every entry, newest first; each entry has a `seq`, `origin`, `label`, `created_at`, `is_cursor` (where undo is now), `pinned` and its `document` |
+| `rawflow edit go <photo> <seq>` | Moves to that History entry without adding a step; later entries stay until the next edit. A snapshot or kept step comes back as a copy |
+| `rawflow edit name <photo> <seq> <name>` | Names a History entry (1 to 80 characters), which keeps it for good; `--clear` instead of a name takes the name away |
 | `rawflow edit restore <photo> <seq>` | Makes that History entry the current edit, as a new step; an unknown `seq` is `E_HISTORY_UNKNOWN` |
 
-`reset`, `undo`, `redo` and `restore` print `changed`. It is `false`, with exit 0, when there was nothing to do.
+`reset`, `undo`, `redo`, `go` and `restore` print `changed`. It is `false`, with exit 0, when there was nothing to do.
 
 ### `rawflow edit paste --from <photo> --groups <list> <photo>…`
 
@@ -182,6 +184,40 @@ A group replaces the target's values, so settings the source leaves at default a
 
 JSON fields: `changed[]` (`[hash, seq]`), `unchanged[]`, `skipped[]` (`[photo, code]`), `cancelled`. With several targets, a photo that cannot be edited is skipped and the exit code stays 0; a single
 one that cannot be edited is an error.
+
+### `rawflow edit auto <photo>… [--scope all] [--check]`
+
+Corrects light, white balance and noise, measured on each photo. It writes ordinary values you can see and undo, and never changes the look. `--scope` takes `all`, `fine_tune`, `light`, `wb` or `detail`.
+Doing it twice gives the same result as once.
+
+```bash
+rawflow edit auto DSC01408
+rawflow edit auto-back DSC01408 wb     # only the white balance goes back, also to a value set by hand
+rawflow edit auto --check DSC01408     # values set by hand that Auto (of this --scope) would replace
+```
+
+JSON fields for one photo: `hash`, `changed`, `edit`, `counts` and `parts[]` (`id`, `section`, `state`: `changed`, `nothing` or `unsure`, `words`). For several: as `edit paste`, all in one go.
+`--check`: `photos` and `values[]` (`section`, `path`, `label`). With several photos it reads only their history, so a value Auto would leave alone can be in it. `auto-back`: `hash`, `changed`, `edit`.
+
+### `rawflow edit quick <photo>… [--add] [--exposure-ev n] [--temp n] [--contrast n] [--straighten n]`
+
+Sets the shown values, or with `--add` adds to what each photo has. Straighten is for one photo. JSON fields as `edit paste`.
+
+### `rawflow edit prefer <photo> [--step 0] [--pick a|b]`
+
+"Which do you prefer?": `pair` holds two versions (`a`, `b`, each `label` and `doc`) that differ in one way, or null after the last question. `--pick` keeps one as an edit; ask again with the pair's `step` + 1.
+
+### `rawflow edit level <photo> --line x0,y0,x1,y1 [--line …]`
+
+Straightens the photo by lines you give, in fractions of the photo as its edit shows it (0,0 is the top left corner). One line turns the photo until that line is level or upright, whichever is nearer.
+Two to four lines also set vertical and horizontal, so leaning walls stand up. The crop stays. One undo.
+
+```bash
+rawflow edit level DSC01408 --line 0.1,0.52,0.9,0.5                              # a horizon
+rawflow edit level DSC01408 --line 0.2,0.9,0.25,0.1 --line 0.8,0.9,0.74,0.1      # two walls
+```
+
+JSON fields: `hash`, `changed`, `edit`, `lines[]` (where they lie on the new photo), `residual_deg` (how far the worst line is still off) and `refused`: null, or a sentence saying why nothing was changed.
 
 ### `rawflow edit retouch <photo> add | remove <index> | clear | list`
 
@@ -242,11 +278,12 @@ every photo in the added folders. Rejects are left out, unless you name them.
 | Flag | Meaning |
 |---|---|
 | `--dest DIR` | Folder to write to; created if missing. Required (`E_EXPORT_DEST`) unless `--shoot` is given, which defaults to `~/Pictures/rawflow/Exports/<shoot>/` |
+| `--preset NAME` | Start from an export preset (`export-presets list`) and the app's other choices, file name and folder: the same files as the app. The flags below still win |
 | `--format` | `jpeg` (default), `tiff16` or `png16` |
 | `--quality` | 1 to 100, JPEG only (90) |
 | `--long-edge` | Longest edge in pixels, 256 to 20000 (default: full size; never enlarges) |
 | `--name` | File name template without extension (default `{name}`): `{name}`, `{seq}` (`0001`…), `{date}` (`YYYY-MM-DD`), `{preset}`. Quote it |
-| `--metadata` | `all` (default), `no-gps` or `none`; JPEG only, 16-bit files carry none |
+| `--metadata` | `no-gps` (default: the location is left out), `all` or `none`; JPEG only, 16-bit files carry none |
 | `--all` | Also take photos already exported to this folder. A file that is still there and would come out the same is not written again |
 | `--every-version` | Also write each other version of a photo, as `<file> <version name>` |
 | `--jobs` | Photos rendered at once, 1 to 8 (default: half the CPU cores, at most 4) |
@@ -256,7 +293,7 @@ every photo in the added folders. Rejects are left out, unless you name them.
 - **What is exported:** by default only photos that are pending for this folder: never exported there, or the edit, format, size, quality or metadata changed since. A file you deleted by hand still counts as exported; `--all` writes it again.
 - **Nothing is overwritten** except rawflow's own unchanged earlier export. If another file has the name, the new one gets `-2`, `-3` and so on. A photo whose target is an original is skipped (`E_EXPORT_WOULD_OVERWRITE`).
 - **Interrupted exports resume:** each photo is recorded as it is finished, so running the same command again does only what is left.
-- **Colour and metadata:** sRGB with an embedded profile. A JPEG carries the camera, lens, exposure, date and GPS fields read from the original, plus what `info set` stored. Orientation is 1, because rawflow rotates the pixels itself.
+- **Colour and metadata:** sRGB with an embedded profile. A JPEG carries the camera, lens, exposure and date fields read from the original (and the location with `--metadata all`), plus what `info set` stored. Orientation is 1, because rawflow rotates the pixels itself.
 - Grain is seeded from the photo's hash, so a re-export is identical.
 - **Memory:** measured in v1, 3 jobs peaked at about 2.2 GB of RAM in total.
 
@@ -266,6 +303,23 @@ JSON fields:
 - `--plan`: `dest`, `will_create`, `plan` (`settings`, `items[]` with `source_path`, `target_path` and `action`, `skipped[]`).
 
 A bad flag value exits 1: `E_EXPORT_SETTING`, `E_EXPORT_NAME`, or `E_ARG` for something that is not a number.
+
+### `rawflow export-presets list | use <name> | save <name> [--dest DIR] [flags] | remove <name>`
+
+A name for one set of export choices: format, quality, size, location and folder. "Preset" alone means a look. **Full size**
+(JPEG 90), **Messages** (2048 px, JPEG 80) and **Print** (JPEG 100) come with rawflow, cannot be removed, and leave location and
+folder as you chose them. `use` makes a preset's choices the app's. `save` takes `--format`, `--quality`, `--long-edge` and
+`--metadata` as `export` does; without `--dest` the preset has no folder. A name that is taken (compared without case) is
+refused with `E_EXPORT_SETTING`: nothing is replaced. Presets stay on this computer.
+
+Every form prints `presets[]` (`name`, `built_in`, `format`, `quality`, `resize`, `metadata`, `dest`), `current` (the preset the app's
+choices are equal to), `changed_from` (the one used last, when they were changed since), `settings` and `recent_dests[]`.
+
+### `rawflow export-sample <photo> [flags] [--for <photo>…]`
+
+Renders one photo as `export` would with the same flags, without exporting it. `picture`: `path` of a JPEG to look at,
+`width`, `height`, `bytes` (the true size of the file in the chosen format) and `estimated_bytes`, an estimate for all `files`: the
+photos after `--for`, else those `export` would take. `problem` holds the code instead when the photo cannot be exported (exit 3).
 
 ### `rawflow look set <photo>… <preset> [--strength s]`
 
@@ -388,6 +442,12 @@ Reads the files of one backup (default: all) again and compares hashes. A drive 
 an error. Files on a remote are compared with the local originals when those are unchanged, else downloaded to a temporary
 folder. Exit 3 unless every checked backup is `verified`.
 
+### `rawflow backup photos <run>`
+
+`photos[]`: each photo of a backup (a video has its own row, with `photo` null), with `state` as the backup or the last `check` left
+it: `matches`, `changed`, `missing`, or `unknown` for a damage found before rawflow noted the files. `files` counts its copies, `bad[]`
+names those that do not match. Reads no copy.
+
 ### `rawflow backup restore <run> --to DIR` / `--apply <plan-id>`
 
 The first form prints the plan (`id`, counts, `edits_kept`) and copies nothing. `--apply` copies RAWs, videos and edits to
@@ -462,6 +522,11 @@ Read-only: splits the card into trips (a gap of 3 or more days starts a new trip
 existing trip's last day joins it). Only files not imported yet make trips. `already` counts files a shoot already
 holds by file name and size (an estimate; `import` checks each by BLAKE3); those outside every listed trip are in the
 top-level `already`. `left_out` counts the card's files that cannot be imported, by extension.
+
+### `rawflow trips photos <card>`
+
+Read-only: `photos[]` by day, each with `path`, `name`, `day`, `bytes` (with its camera JPEG) and `already` (as in `trips plan`).
+Videos are not listed.
 
 ### `rawflow trips import <card> [--root DIR] --trip "<start>..<end>=<name>"…`
 

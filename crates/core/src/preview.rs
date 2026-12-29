@@ -21,6 +21,7 @@ pub use crate::cull::FocusMap;
 use crate::edit::{self, EditDoc, EditError, HslTab, Spot, SpotKind};
 use crate::geometry::{self, Mapper};
 use crate::lens::Undistort;
+use crate::level::{self, GuideLine, Levelled};
 use crate::local::{self, Grid, Skipped};
 use crate::look::{AutoWb, Params};
 use crate::lut::Lut;
@@ -103,6 +104,11 @@ pub struct RenderRequest {
     pub clip_shadows: bool,
     /// Tints what this mask of `params.local` covers (its place in the list, from 0), also when it does not act.
     pub show_mask: Option<u32>,
+    /// Only what has a brightness in this range (0..1, as the histogram's `luma`) keeps its colours; the rest is grey and
+    /// darker.
+    pub show_tones: Option<[f32; 2]>,
+    /// `show_tones` is a range of what the photo's own curve starts from, not of the finished picture.
+    pub tones_before_curve: bool,
 }
 
 /// What the UI sends (S03 §3.1): a document, not `Params`; fields as `RenderRequest`.
@@ -123,6 +129,12 @@ pub struct DocRequest {
     /// Tints what this mask of the document covers, its place in the list from 0 (S03 §2.27).
     #[serde(default)]
     pub show_mask: Option<u32>,
+    /// Shows where this range of brightness is, 0..1 from and to: the rest is grey and darker.
+    #[serde(default)]
+    pub show_tones: Option<[f32; 2]>,
+    /// That range is of what the photo's own curve starts from, not of the finished picture.
+    #[serde(default)]
+    pub tones_before_curve: bool,
 }
 
 /// The crop tool's frame of reference (S03 §3.1 `crop_frame`).
@@ -1043,9 +1055,25 @@ fn region(dec: &Decoded, j: &Job) -> Result<Vec<[f32; 3]>, PreviewError> {
 const TINT: [f32; 3] = [0.0, 255.0, 128.0];
 const TINT_MAX: f32 = 0.5;
 
-/// Clipping overlay (S03 §2.20), highlights win; under it the tint of a mask with the weights `shown`, one per pixel.
-fn overlay(rgba: &mut [u8], highlights: bool, shadows: bool, shown: Option<&[f32]>) {
-    if !highlights && !shadows && shown.is_none() {
+/// How bright the places outside `show_tones` stay.
+const DIM: f32 = 0.35;
+
+/// Brightness 0..1 of a finished pixel, the measure of the histogram's `luma`.
+fn luma(r: u8, g: u8, b: u8) -> f32 {
+    0.2126 * (r as f32 / 255.0) + 0.7152 * (g as f32 / 255.0) + 0.0722 * (b as f32 / 255.0)
+}
+
+/// Clipping overlay (S03 §2.20), highlights win; under it what `tones` leaves out or, without `tones`, the tint of a mask
+/// with the weights `shown`, one per pixel. `start`: the pixels `tones` judges, when not the finished ones.
+fn overlay(
+    rgba: &mut [u8],
+    highlights: bool,
+    shadows: bool,
+    shown: Option<&[f32]>,
+    tones: Option<[f32; 2]>,
+    start: Option<&[u8]>,
+) {
+    if !highlights && !shadows && shown.is_none() && tones.is_none() {
         return;
     }
     for (i, px) in rgba.chunks_exact_mut(4).enumerate() {
@@ -1058,12 +1086,37 @@ fn overlay(rgba: &mut [u8], highlights: bool, shadows: bool, shown: Option<&[f32
             px.copy_from_slice(&[255, 0, 0, 255]);
         } else if shadows && rgb.clone().all(|&c| c <= 1) {
             px.copy_from_slice(&[0, 0, 255, 255]);
+        } else if let (Some([lo, hi]), &mut [r, g, b, a]) = (tones, &mut *px) {
+            let y = luma(r, g, b);
+            let from = match start.and_then(|s| s.get(i * 4..i * 4 + 3)) {
+                Some(&[r, g, b]) => luma(r, g, b),
+                _ => y,
+            };
+            // The end belongs to the next range, but white has none.
+            if from < lo || (from >= hi && hi < 1.0) {
+                let v = (y * DIM * 255.0).round() as u8;
+                px.copy_from_slice(&[v, v, v, a]);
+            }
         } else if let Some(w) = shown.and_then(|s| s.get(i)).filter(|w| **w > 0.0) {
             for (c, t) in px.iter_mut().zip(TINT) {
                 let v = f32::from(*c);
                 *c = (v + (t - v) * w * TINT_MAX).round() as u8;
             }
         }
+    }
+}
+
+/// `p` without the photo's own curve and what comes after it, in the order of `render.rs`.
+fn before_curve(p: &Params) -> Params {
+    Params {
+        curves_photo: Default::default(),
+        split: Default::default(),
+        lut_strength: 0.0,
+        clarity: 0.0,
+        fade: 0.0,
+        vignette: 0.0,
+        grain_amount: 0.0,
+        ..p.clone()
     }
 }
 
@@ -1126,6 +1179,8 @@ pub struct Engine {
     gpu_cap: AtomicU64,
     /// Test seam: `pause` holds it for writing, every draw reads it.
     gate: RwLock<()>,
+    /// The permit its decodes take: `Background` for an engine that serves a batch, not the open photo.
+    class: crate::mem::Class,
 }
 
 fn cpu(reason: &str) -> Backend {
@@ -1178,6 +1233,15 @@ impl Engine {
             last_rect: Mutex::new((0, 0)),
             gpu_cap: AtomicU64::new(limits.gpu_max_px),
             gate: RwLock::new(()),
+            class: crate::mem::Class::Interactive,
+        }
+    }
+
+    /// An engine of its own for a batch: CPU only, background permits, and it never drops the editor's decodes.
+    pub(crate) fn background() -> Engine {
+        Engine {
+            class: crate::mem::Class::Background,
+            ..Engine::new(false)
         }
     }
 
@@ -1362,7 +1426,7 @@ impl Engine {
         let _ = gens;
     }
 
-    /// Decode `path` under an interactive decode permit, room made first under the same permit
+    /// Decode `path` under a decode permit of the engine's class, room made first under the same permit
     /// (S03 §2.7): every decode in flight has evicted for itself, so concurrent opens cannot all
     /// make room against the same `held` and then decode at once. Lock order: permit, `held`.
     fn decode_in_room(
@@ -1370,7 +1434,7 @@ impl Engine {
         est: impl FnOnce() -> u64,
         path: &Path,
     ) -> Result<Linear, RenderError> {
-        let _permit = crate::mem::acquire(crate::mem::Class::Interactive);
+        let _permit = crate::mem::acquire(self.class);
         self.make_room(est());
         crate::failpoint!("preview.decode", RenderError::DecodeCorrupt);
         render::decode(path)
@@ -1494,7 +1558,7 @@ impl Engine {
             .ok_or(PreviewError::Session)
     }
 
-    fn session_for_path(&self, path: &Path) -> Option<SessionId> {
+    pub(crate) fn session_for_path(&self, path: &Path) -> Option<SessionId> {
         lock(&self.sessions)
             .values()
             .find(|s| s.source.as_ref().is_some_and(|(p, _)| p == path))
@@ -1542,12 +1606,22 @@ impl Engine {
             req.before,
             req.show_mask.map(|i| i as usize),
         )?;
+        let start = match req.show_tones.is_some() && req.tones_before_curve {
+            true => {
+                let p = before_curve(&req.params);
+                let look = req.look.as_ref();
+                Some(self.draw(&sess, &p, look, target, false, req.before)?.0.px)
+            }
+            false => None,
+        };
         let mut f = frame(img, backend);
         overlay(
             &mut f.rgba,
             req.clip_highlights,
             req.clip_shadows,
             masks.shown.as_deref(),
+            req.show_tones,
+            start.as_deref(),
         );
         f.skipped_masks = masks.skipped;
         Ok(f.done(req.request_id, session, FrameKind::Main, t0))
@@ -1581,8 +1655,19 @@ impl Engine {
         p: &Params,
         look: Option<&Look>,
     ) -> Result<Histogram, PreviewError> {
+        self.bins(session, p, look, false)
+    }
+
+    /// `histogram`; with `cpu_only` always from the CPU, so that it is the same with and without a GPU.
+    fn bins(
+        &self,
+        session: SessionId,
+        p: &Params,
+        look: Option<&Look>,
+        cpu_only: bool,
+    ) -> Result<Histogram, PreviewError> {
         let sess = self.session(session)?;
-        let (img, _) = self.draw(&sess, p, look, Target::Whole(512.0), false, false)?;
+        let (img, _) = self.draw(&sess, p, look, Target::Whole(512.0), cpu_only, false)?;
         let mut h = Histogram {
             r: vec![0; 256],
             g: vec![0; 256],
@@ -1599,10 +1684,10 @@ impl Engine {
             add(&mut h.r, r as usize);
             add(&mut h.g, g as usize);
             add(&mut h.b, b as usize);
-            let y = 0.2126 * (r as f32 / 255.0)
-                + 0.7152 * (g as f32 / 255.0)
-                + 0.0722 * (b as f32 / 255.0);
-            add(&mut h.luma, (y * 255.0).round().clamp(0.0, 255.0) as usize);
+            add(
+                &mut h.luma,
+                (luma(r, g, b) * 255.0).round().clamp(0.0, 255.0) as usize,
+            );
         }
         Ok(h)
     }
@@ -1625,6 +1710,8 @@ impl Engine {
                 clip_highlights: req.clip_highlights,
                 clip_shadows: req.clip_shadows,
                 show_mask: req.show_mask,
+                show_tones: req.show_tones,
+                tones_before_curve: req.tones_before_curve,
             },
         )
     }
@@ -1639,20 +1726,39 @@ impl Engine {
         self.histogram(session, &params, Some(&look))
     }
 
-    /// `histogram_doc` for the file at `path`: reuses an open session on `path` when there is one,
+    /// `histogram_doc` from the CPU, the pixel reference: what Auto measures light on.
+    pub(crate) fn histogram_ref(
+        &self,
+        session: SessionId,
+        doc: &EditDoc,
+    ) -> Result<Histogram, PreviewError> {
+        let (look, params) = resolve_doc(doc)?;
+        self.bins(session, &params, Some(&look), true)
+    }
+
+    /// `f` on a session of the file at `path`: reuses an open session on `path` when there is one,
     /// else decodes in a temporary session that is closed on return.
-    pub fn histogram_path(&self, path: &Path, doc: &EditDoc) -> Result<Histogram, PreviewError> {
+    pub(crate) fn on_path<T>(
+        &self,
+        path: &Path,
+        f: impl Fn(SessionId) -> Result<T, PreviewError>,
+    ) -> Result<T, PreviewError> {
         if let Some(id) = self.session_for_path(path) {
-            match self.histogram_doc(id, doc) {
+            match f(id) {
                 Err(PreviewError::Session) => {}
                 other => return other,
             }
         }
-        resolve_doc(doc)?;
         let id = self.open(path)?;
-        let res = self.histogram_doc(id, doc);
+        let res = f(id);
         self.close(id);
         res
+    }
+
+    /// `histogram_doc` for the file at `path` (`on_path`).
+    pub fn histogram_path(&self, path: &Path, doc: &EditDoc) -> Result<Histogram, PreviewError> {
+        resolve_doc(doc)?;
+        self.on_path(path, |id| self.histogram_doc(id, doc))
     }
 
     /// Focus peaking of the whole output: the in-focus edges, as [`crate::cull::focus_peaks`] marks them on the luma
@@ -1700,23 +1806,41 @@ impl Engine {
             .get_or_init(|| render::nr_sigma(&lin.px, lin.w, lin.h)))
     }
 
-    /// `render::nr_sigma` for the file at `path`: reuses an open session on `path` when there is
-    /// one, else decodes in a temporary session that is closed on return.
+    /// `render::nr_sigma` for the file at `path` (`on_path`).
     pub fn nr_sigma_path(&self, path: &Path) -> Result<[f32; 3], PreviewError> {
-        if let Some(id) = self.session_for_path(path) {
-            match self.nr_sigma(id) {
-                Err(PreviewError::Session) => {}
-                other => return other,
-            }
+        self.on_path(path, |id| self.nr_sigma(id))
+    }
+
+    /// The full white-balance correction of `session`'s photo as shot; `None` when it has nothing to go by. Measured on a
+    /// 512 px copy: between neighbouring pixels of the full decode it is mostly noise, which made every RAW too green.
+    // shortcut: a soft photo at a very high ISO keeps some of that lean; subtract `nr_sigma` if it shows.
+    pub(crate) fn wb_full(&self, session: SessionId) -> Result<Option<[f32; 3]>, PreviewError> {
+        let sess = self.session(session)?;
+        let _work = lock(&sess.work);
+        let dec = self.decoded(&sess)?;
+        let (w, h) = (dec.lin.w, dec.lin.h);
+        let k = (w.max(h) as f32 / 512.0).max(1.0);
+        let [sw, sh] = [w, h].map(|n| ((n as f32 / k).round() as usize).max(1));
+        let whole = Rect {
+            x: 0,
+            y: 0,
+            w: sw,
+            h: sh,
+        };
+        let px = box_rect(&dec.lin.px, (w, h), (sw, sh), whole, false)?;
+        // The estimate leaves out what is nearly black or blown: a few pixels do not speak for the photo.
+        let usable = px
+            .iter()
+            .filter(|p| p.iter().all(|c| (0.002..0.95).contains(c)))
+            .count();
+        if usable * 50 < px.len() {
+            return Ok(None);
         }
-        let id = self.open(path)?;
-        let res = self.nr_sigma(id);
-        self.close(id);
-        res
+        Ok(render::wb_assist(&px, AutoWb::Full, None))
     }
 
     /// Preset hover of a document (S03 §3.1): `doc` with its preset replaced by the installed
-    /// `preset_id` at strength 1.0, then as `hover`.
+    /// `preset_id` at strength 1.0, then as `hover`. Without one, `doc` as it is (a History step, S15 §3.7).
     // ponytail: only the preset reference and strength change; S05's apply-preset (Phase 3) may
     // also reset other fields, and this follows it then.
     pub fn hover_doc(
@@ -1724,10 +1848,13 @@ impl Engine {
         session: SessionId,
         request_id: u64,
         doc: &EditDoc,
-        preset_id: &str,
+        preset_id: Option<&str>,
         view: Option<View>,
     ) -> Result<Frame, PreviewError> {
-        let doc = with_preset(doc, preset_id)?;
+        let doc = match preset_id {
+            Some(id) => with_preset(doc, id)?,
+            None => doc.clone(),
+        };
         let (look, params) = resolve_doc(&doc)?;
         self.hover(session, request_id, &params, Some(&look), view)
     }
@@ -1874,6 +2001,41 @@ impl Engine {
             aspect,
             ratios: edit::crop_ratios(aspect),
         })
+    }
+
+    /// `doc` straightened by one to four lines drawn on the shown frame (`level.rs`, S15 §3.5); `uncropped` as in
+    /// `DocRequest`. Writes nothing.
+    pub fn level_lines(
+        &self,
+        session: SessionId,
+        doc: &EditDoc,
+        lines: &[GuideLine],
+        uncropped: bool,
+    ) -> Result<Levelled, PreviewError> {
+        let (_, mut p) = resolve_doc(doc)?;
+        p.geometry.uncropped = uncropped;
+        let sess = self.session(session)?;
+        let _work = lock(&sess.work);
+        let dec = self.decoded(&sess)?;
+        let lin = &dec.lin;
+        let full = (lin.w, lin.h);
+        Ok(level::by_lines(
+            doc,
+            &p.geometry,
+            lin.orientation,
+            full,
+            lines,
+        )?)
+    }
+
+    /// `level_lines` for the file at `path` (`on_path`), the lines drawn on the photo as `doc` crops it.
+    pub fn level_lines_path(
+        &self,
+        path: &Path,
+        doc: &EditDoc,
+        lines: &[GuideLine],
+    ) -> Result<Levelled, PreviewError> {
+        self.on_path(path, |id| self.level_lines(id, doc, lines, false))
     }
 
     /// The place on the decoded frame under `(u, v)`, 0..1 of the shown frame, lens correction included (a click of the
@@ -2659,6 +2821,8 @@ mod retouch_tests {
                 dragging: false,
                 uncropped: false,
                 show_mask: None,
+                show_tones: None,
+                tones_before_curve: false,
             },
         )
         .unwrap()
@@ -2753,6 +2917,8 @@ mod retouch_tests {
                     dragging: false,
                     uncropped: false,
                     show_mask: None,
+                    show_tones: None,
+                    tones_before_curve: false,
                 },
             )
             .unwrap();
@@ -2988,6 +3154,8 @@ mod mask_tests {
                 dragging: false,
                 uncropped: false,
                 show_mask: None,
+                show_tones: None,
+                tones_before_curve: false,
             };
             e.render_doc(s, &req).unwrap()
         };
@@ -3097,6 +3265,8 @@ mod face_tests {
                     dragging: false,
                     uncropped: false,
                     show_mask: None,
+                    show_tones: None,
+                    tones_before_curve: false,
                 };
                 let f = e.render_doc(s, &req).unwrap();
                 let st = render::stages_with(lin.clone(), &look, &doc, 0, |_, size, o, ev| {

@@ -42,6 +42,18 @@
         "$ref": "#/definitions/JobId"
       }
     },
+    "backup_photos": {
+      "kind": "quick",
+      "req": {
+        "$ref": "#/definitions/BackupPhotosReq"
+      },
+      "res": {
+        "items": {
+          "$ref": "#/definitions/BackupPhoto"
+        },
+        "type": "array"
+      }
+    },
     "backup_restore_apply": {
       "kind": "job",
       "req": {
@@ -131,6 +143,18 @@
       },
       "res": {
         "$ref": "#/definitions/JobId"
+      }
+    },
+    "card_photos": {
+      "kind": "quick",
+      "req": {
+        "$ref": "#/definitions/CardTripsPlanReq"
+      },
+      "res": {
+        "items": {
+          "$ref": "#/definitions/CardPhoto"
+        },
+        "type": "array"
       }
     },
     "card_trips_merge": {
@@ -243,6 +267,24 @@
         "$ref": "#/definitions/CloudPlaces"
       }
     },
+    "edit_auto": {
+      "kind": "quick",
+      "req": {
+        "$ref": "#/definitions/EditAutoReq"
+      },
+      "res": {
+        "$ref": "#/definitions/AutoFix"
+      }
+    },
+    "edit_auto_batch": {
+      "kind": "job",
+      "req": {
+        "$ref": "#/definitions/EditAutoBatchReq"
+      },
+      "res": {
+        "$ref": "#/definitions/JobId"
+      }
+    },
     "edit_auto_light": {
       "kind": "quick",
       "req": {
@@ -256,6 +298,24 @@
       "kind": "quick",
       "req": {
         "$ref": "#/definitions/HashReq"
+      },
+      "res": {
+        "$ref": "#/definitions/EditDoc"
+      }
+    },
+    "edit_auto_replaces": {
+      "kind": "quick",
+      "req": {
+        "$ref": "#/definitions/EditAutoReplacesReq"
+      },
+      "res": {
+        "$ref": "#/definitions/AutoReplaces"
+      }
+    },
+    "edit_auto_take_back": {
+      "kind": "quick",
+      "req": {
+        "$ref": "#/definitions/EditAutoTakeBackReq"
       },
       "res": {
         "$ref": "#/definitions/EditDoc"
@@ -404,6 +464,31 @@
         "type": "null"
       }
     },
+    "edit_prefer_pair": {
+      "kind": "quick",
+      "req": {
+        "$ref": "#/definitions/EditPreferPairReq"
+      },
+      "res": {
+        "anyOf": [
+          {
+            "$ref": "#/definitions/PreferPair"
+          },
+          {
+            "type": "null"
+          }
+        ]
+      }
+    },
+    "edit_quick_batch": {
+      "kind": "quick",
+      "req": {
+        "$ref": "#/definitions/EditQuickBatchReq"
+      },
+      "res": {
+        "$ref": "#/definitions/BatchReport"
+      }
+    },
     "edit_reset_group": {
       "kind": "quick",
       "req": {
@@ -431,6 +516,40 @@
         "$ref": "#/definitions/ExportPlan"
       }
     },
+    "export_preset_remove": {
+      "kind": "quick",
+      "req": {
+        "$ref": "#/definitions/ExportPresetReq"
+      },
+      "res": {
+        "$ref": "#/definitions/ExportPresets"
+      }
+    },
+    "export_preset_save": {
+      "kind": "quick",
+      "req": {
+        "$ref": "#/definitions/ExportPresetSaveReq"
+      },
+      "res": {
+        "$ref": "#/definitions/ExportPresets"
+      }
+    },
+    "export_preset_use": {
+      "kind": "quick",
+      "req": {
+        "$ref": "#/definitions/ExportPresetReq"
+      },
+      "res": {
+        "$ref": "#/definitions/ExportPresets"
+      }
+    },
+    "export_presets": {
+      "kind": "quick",
+      "req": null,
+      "res": {
+        "$ref": "#/definitions/ExportPresets"
+      }
+    },
     "export_run": {
       "kind": "job",
       "req": {
@@ -438,6 +557,15 @@
       },
       "res": {
         "$ref": "#/definitions/JobId"
+      }
+    },
+    "export_sample": {
+      "kind": "quick",
+      "req": {
+        "$ref": "#/definitions/ExportSampleReq"
+      },
+      "res": {
+        "$ref": "#/definitions/ExportSample"
       }
     },
     "job_cancel": {
@@ -585,6 +713,45 @@
       "res": {
         "items": {
           "$ref": "#/definitions/HistoryEntry"
+        },
+        "type": "array"
+      }
+    },
+    "library_history_doc": {
+      "kind": "quick",
+      "req": {
+        "$ref": "#/definitions/RestoreReq"
+      },
+      "res": {
+        "$ref": "#/definitions/EditDoc"
+      }
+    },
+    "library_history_go": {
+      "kind": "quick",
+      "req": {
+        "$ref": "#/definitions/RestoreReq"
+      },
+      "res": {
+        "type": "boolean"
+      }
+    },
+    "library_history_name": {
+      "kind": "quick",
+      "req": {
+        "$ref": "#/definitions/HistoryNameReq"
+      },
+      "res": {
+        "type": "null"
+      }
+    },
+    "library_history_rows": {
+      "kind": "quick",
+      "req": {
+        "$ref": "#/definitions/HashReq"
+      },
+      "res": {
+        "items": {
+          "$ref": "#/definitions/HistoryRow"
         },
         "type": "array"
       }
@@ -1110,6 +1277,15 @@
         "$ref": "#/definitions/FrameRef"
       }
     },
+    "preview_level_lines": {
+      "kind": "quick",
+      "req": {
+        "$ref": "#/definitions/LevelLinesReq"
+      },
+      "res": {
+        "$ref": "#/definitions/Levelled"
+      }
+    },
     "preview_local_marks": {
       "kind": "quick",
       "req": {
@@ -1478,6 +1654,125 @@
       ],
       "type": "object"
     },
+    "AutoFix": {
+      "description": "What Auto did to one photo.",
+      "properties": {
+        "doc": {
+          "$ref": "#/definitions/EditDoc",
+          "description": "The photo's edit now."
+        },
+        "parts": {
+          "items": {
+            "$ref": "#/definitions/AutoPart"
+          },
+          "type": "array"
+        },
+        "wrote": {
+          "description": "False: nothing changed and no history step was written.",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "doc",
+        "parts",
+        "wrote"
+      ],
+      "type": "object"
+    },
+    "AutoPart": {
+      "description": "One row of the list shown after Auto.",
+      "properties": {
+        "id": {
+          "$ref": "#/definitions/AutoPartId"
+        },
+        "section": {
+          "description": "The panel section (`PanelSection.id`).",
+          "type": "string"
+        },
+        "state": {
+          "$ref": "#/definitions/AutoState"
+        },
+        "words": {
+          "description": "\"Light +0.4\", \"White balance cooler\", \"Noise 18\", \"Noise: nothing to do\".",
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "section",
+        "state",
+        "words"
+      ],
+      "type": "object"
+    },
+    "AutoPartId": {
+      "description": "One thing Auto corrects.",
+      "enum": [
+        "light",
+        "wb",
+        "noise"
+      ],
+      "type": "string"
+    },
+    "AutoReplaces": {
+      "description": "The badge of the Auto buttons.",
+      "properties": {
+        "photos": {
+          "description": "How many of the photos have at least one such value.",
+          "format": "uint32",
+          "minimum": 0.0,
+          "type": "integer"
+        },
+        "values": {
+          "description": "Every such value once, in the panel's order.",
+          "items": {
+            "$ref": "#/definitions/HandValue"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "photos",
+        "values"
+      ],
+      "type": "object"
+    },
+    "AutoScope": {
+      "description": "Which Auto button was pressed.",
+      "enum": [
+        "all",
+        "fine_tune",
+        "light",
+        "wb",
+        "detail"
+      ],
+      "type": "string"
+    },
+    "AutoState": {
+      "oneOf": [
+        {
+          "description": "The part's values are different now; it can be taken back.",
+          "enum": [
+            "changed"
+          ],
+          "type": "string"
+        },
+        {
+          "description": "The values were already what Auto measures.",
+          "enum": [
+            "nothing"
+          ],
+          "type": "string"
+        },
+        {
+          "description": "The photo gives nothing to measure by; left alone.",
+          "enum": [
+            "unsure"
+          ],
+          "type": "string"
+        }
+      ]
+    },
     "AutoSummary": {
       "description": "What the auto look of a `card_import_trips` did: photos given a look, photos skipped.",
       "properties": {
@@ -1585,6 +1880,60 @@
         "edits",
         "exports",
         "raws"
+      ],
+      "type": "object"
+    },
+    "BackupPhoto": {
+      "description": "A photo in a backup with its copies: RAW, camera JPEG, edit and exports, as far as the backup holds them.",
+      "properties": {
+        "bad": {
+          "description": "The copies that are not `Matches`.",
+          "items": {
+            "$ref": "#/definitions/BadCopy"
+          },
+          "type": "array"
+        },
+        "files": {
+          "description": "How many copies it has in the backup.",
+          "format": "uint64",
+          "minimum": 0.0,
+          "type": "integer"
+        },
+        "name": {
+          "description": "The file name of its first copy (the RAW, when the backup holds it).",
+          "type": "string"
+        },
+        "photo": {
+          "description": "The photo; null for a video, which has a row of its own.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "state": {
+          "$ref": "#/definitions/CopyState",
+          "description": "The worst state of its copies."
+        }
+      },
+      "required": [
+        "bad",
+        "files",
+        "name",
+        "state"
+      ],
+      "type": "object"
+    },
+    "BackupPhotosReq": {
+      "additionalProperties": false,
+      "description": "Request of `backup_photos`: a run of `backup_runs`.",
+      "properties": {
+        "run": {
+          "format": "int64",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "run"
       ],
       "type": "object"
     },
@@ -1904,6 +2253,22 @@
         "state",
         "trip",
         "videos"
+      ],
+      "type": "object"
+    },
+    "BadCopy": {
+      "properties": {
+        "path": {
+          "description": "Its path in the backup, from the trip's folder on.",
+          "type": "string"
+        },
+        "state": {
+          "$ref": "#/definitions/CopyState"
+        }
+      },
+      "required": [
+        "path",
+        "state"
       ],
       "type": "object"
     },
@@ -2431,6 +2796,40 @@
       ],
       "type": "object"
     },
+    "CardPhoto": {
+      "description": "A photo on a card, as the Import page shows it before and while it is copied.",
+      "properties": {
+        "already": {
+          "description": "Imported before: the same estimate by name and size as `PlannedTrip::already`.",
+          "type": "boolean"
+        },
+        "bytes": {
+          "description": "The photo and its camera JPEG.",
+          "format": "uint64",
+          "minimum": 0.0,
+          "type": "integer"
+        },
+        "day": {
+          "description": "The capture day, `YYYY-MM-DD`, that puts it in a trip.",
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "path": {
+          "description": "The file on the card; `FileStep::path` names it so while it is copied.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "already",
+        "bytes",
+        "day",
+        "name",
+        "path"
+      ],
+      "type": "object"
+    },
     "CardTripsMergeReq": {
       "additionalProperties": false,
       "description": "Request of `card_trips_merge`: row `index` absorbs the next row.",
@@ -2455,7 +2854,7 @@
     },
     "CardTripsPlanReq": {
       "additionalProperties": false,
-      "description": "Request of `card_trips_plan`: the card folder.",
+      "description": "Request of `card_trips_plan` and `card_photos`: the card folder.",
       "properties": {
         "src": {
           "type": "string"
@@ -3062,6 +3461,38 @@
         "copy"
       ],
       "type": "object"
+    },
+    "CopyState": {
+      "description": "A copy in a backup, as the backup or the last check that could read it left it.",
+      "oneOf": [
+        {
+          "enum": [
+            "missing"
+          ],
+          "type": "string"
+        },
+        {
+          "description": "It had the hash of the original.",
+          "enum": [
+            "matches"
+          ],
+          "type": "string"
+        },
+        {
+          "description": "The backup is damaged, but the check that found it did not note which files or how: check it again.",
+          "enum": [
+            "unknown"
+          ],
+          "type": "string"
+        },
+        {
+          "description": "It is there and is not the same any more, or cannot be read.",
+          "enum": [
+            "changed"
+          ],
+          "type": "string"
+        }
+      ]
     },
     "Counts": {
       "properties": {
@@ -3925,6 +4356,79 @@
       ],
       "type": "object"
     },
+    "EditAutoBatchReq": {
+      "additionalProperties": false,
+      "properties": {
+        "scope": {
+          "$ref": "#/definitions/AutoScope"
+        },
+        "targets": {
+          "items": {
+            "$ref": "#/definitions/ItemKey"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "scope",
+        "targets"
+      ],
+      "type": "object"
+    },
+    "EditAutoReplacesReq": {
+      "additionalProperties": false,
+      "properties": {
+        "hashes": {
+          "description": "One photo is measured and gives the exact values; several are counted from their history, without a decode.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "scope": {
+          "$ref": "#/definitions/AutoScope",
+          "description": "The Auto button that carries the badge."
+        }
+      },
+      "required": [
+        "hashes",
+        "scope"
+      ],
+      "type": "object"
+    },
+    "EditAutoReq": {
+      "additionalProperties": false,
+      "properties": {
+        "hash": {
+          "type": "string"
+        },
+        "scope": {
+          "$ref": "#/definitions/AutoScope"
+        }
+      },
+      "required": [
+        "hash",
+        "scope"
+      ],
+      "type": "object"
+    },
+    "EditAutoTakeBackReq": {
+      "additionalProperties": false,
+      "properties": {
+        "hash": {
+          "type": "string"
+        },
+        "part": {
+          "$ref": "#/definitions/AutoPartId",
+          "description": "The `id` of a part of the last Auto."
+        }
+      },
+      "required": [
+        "hash",
+        "part"
+      ],
+      "type": "object"
+    },
     "EditDoc": {
       "additionalProperties": false,
       "properties": {
@@ -3965,6 +4469,66 @@
       },
       "required": [
         "v"
+      ],
+      "type": "object"
+    },
+    "EditPreferPairReq": {
+      "additionalProperties": false,
+      "properties": {
+        "doc_json": {
+          "description": "The photo's edit, then the document of the side chosen last.",
+          "type": "string"
+        },
+        "step": {
+          "description": "0 at the start, then the last pair's `step` + 1.",
+          "format": "uint32",
+          "minimum": 0.0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "doc_json",
+        "step"
+      ],
+      "type": "object"
+    },
+    "EditQuickBatchReq": {
+      "additionalProperties": false,
+      "properties": {
+        "edit": {
+          "$ref": "#/definitions/QuickEdit",
+          "description": "Counted from the values at the start of the drag, not from the last call."
+        },
+        "replaces": {
+          "description": "The `changed` list of the last reply in the same drag, which this call takes the place of; empty for the first.",
+          "items": {
+            "items": [
+              {
+                "type": "string"
+              },
+              {
+                "format": "uint64",
+                "minimum": 0.0,
+                "type": "integer"
+              }
+            ],
+            "maxItems": 2,
+            "minItems": 2,
+            "type": "array"
+          },
+          "type": "array"
+        },
+        "targets": {
+          "items": {
+            "$ref": "#/definitions/ItemKey"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "edit",
+        "replaces",
+        "targets"
       ],
       "type": "object"
     },
@@ -4399,6 +4963,127 @@
       ],
       "type": "object"
     },
+    "ExportPreset": {
+      "properties": {
+        "built_in": {
+          "description": "Comes with rawflow and cannot be removed.",
+          "type": "boolean"
+        },
+        "dest": {
+          "description": "Null: using the preset leaves the folder as it is.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "format": {
+          "$ref": "#/definitions/ExportFormat"
+        },
+        "metadata": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/MetadataMode"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Null: using the preset leaves this choice as it is."
+        },
+        "name": {
+          "type": "string"
+        },
+        "quality": {
+          "format": "uint8",
+          "minimum": 0.0,
+          "type": "integer"
+        },
+        "resize": {
+          "$ref": "#/definitions/Resize"
+        }
+      },
+      "required": [
+        "built_in",
+        "format",
+        "name",
+        "quality",
+        "resize"
+      ],
+      "type": "object"
+    },
+    "ExportPresetReq": {
+      "additionalProperties": false,
+      "description": "Request of `export_preset_use` and `export_preset_remove`; names are compared without case.",
+      "properties": {
+        "name": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "name"
+      ],
+      "type": "object"
+    },
+    "ExportPresetSaveReq": {
+      "additionalProperties": false,
+      "description": "Request of `export_preset_save`: `settings` as the page shows them, with the folder in `dest` (empty: the preset has none).",
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "settings": {
+          "$ref": "#/definitions/ExportSettings"
+        }
+      },
+      "required": [
+        "name",
+        "settings"
+      ],
+      "type": "object"
+    },
+    "ExportPresets": {
+      "description": "The export presets and where the kept choices stand among them.",
+      "properties": {
+        "changed_from": {
+          "description": "The preset used last, when the choices were changed since and are equal to none.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "current": {
+          "description": "The preset the kept choices are equal to.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "presets": {
+          "description": "The built-in ones, then the person's own, oldest first.",
+          "items": {
+            "$ref": "#/definitions/ExportPreset"
+          },
+          "type": "array"
+        },
+        "recent_dests": {
+          "description": "Folders exported to that are there now, the latest first.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "settings": {
+          "$ref": "#/definitions/ExportSettings",
+          "description": "The kept choices: `export_settings` with the kept folder in `dest` (empty: none chosen yet)."
+        }
+      },
+      "required": [
+        "presets",
+        "recent_dests",
+        "settings"
+      ],
+      "type": "object"
+    },
     "ExportReport": {
       "properties": {
         "cancelled": {
@@ -4452,6 +5137,63 @@
       ],
       "type": "object"
     },
+    "ExportSample": {
+      "properties": {
+        "files": {
+          "description": "Files the estimate is for.",
+          "format": "uint64",
+          "minimum": 0.0,
+          "type": "integer"
+        },
+        "picture": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/SamplePicture"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Null when an export of this photo would fail; `problem` says why."
+        },
+        "problem": {
+          "description": "The code the export's report would have for this photo.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "files"
+      ],
+      "type": "object"
+    },
+    "ExportSampleReq": {
+      "additionalProperties": false,
+      "properties": {
+        "all": {
+          "description": "The photos the estimate is for.",
+          "items": {
+            "$ref": "#/definitions/ItemKey"
+          },
+          "type": "array"
+        },
+        "key": {
+          "$ref": "#/definitions/ItemKey",
+          "description": "The photo to show."
+        },
+        "settings": {
+          "$ref": "#/definitions/ExportSettings"
+        }
+      },
+      "required": [
+        "all",
+        "key",
+        "settings"
+      ],
+      "type": "object"
+    },
     "ExportSettings": {
       "properties": {
         "dest": {
@@ -4479,7 +5221,7 @@
         },
         "metadata": {
           "$ref": "#/definitions/MetadataMode",
-          "default": "all"
+          "default": "no_gps"
         },
         "name": {
           "default": "{name}",
@@ -4518,6 +5260,92 @@
         "tiff"
       ],
       "type": "string"
+    },
+    "FileState": {
+      "description": "What became of one photo of a running import or export (S15 E9, E10).",
+      "oneOf": [
+        {
+          "enum": [
+            "failed"
+          ],
+          "type": "string"
+        },
+        {
+          "description": "Import: the photo is copied; the copy is not read back yet.",
+          "enum": [
+            "copied"
+          ],
+          "type": "string"
+        },
+        {
+          "description": "Import: the copy, and that of its camera JPEG, was read back and has the hash of the card's file.",
+          "enum": [
+            "checked"
+          ],
+          "type": "string"
+        },
+        {
+          "description": "Import: an earlier import copied and checked it; this one did not read the copy again.",
+          "enum": [
+            "already"
+          ],
+          "type": "string"
+        },
+        {
+          "description": "Export: the file is written and recorded.",
+          "enum": [
+            "written"
+          ],
+          "type": "string"
+        },
+        {
+          "description": "Export: the file of an earlier export is still right; nothing was written.",
+          "enum": [
+            "unchanged"
+          ],
+          "type": "string"
+        }
+      ]
+    },
+    "FileStep": {
+      "description": "One photo's news in a running import or export.",
+      "properties": {
+        "hash": {
+          "description": "Export: the photo.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "path": {
+          "description": "Import: the file on the card. Export: the original.",
+          "type": "string"
+        },
+        "reason": {
+          "description": "`Failed` only. Export: the code the report has in `failed`. Import: `name_taken`, other files in the trip have every name it could get, or the name of its camera JPEG (the photo itself is then in the trip); `copy_failed`, the copy could not be made or did not match, and is not in the trip.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "state": {
+          "$ref": "#/definitions/FileState"
+        },
+        "version": {
+          "description": "Export: the slot of a version that is not the open one, as in the plan's item.",
+          "format": "uint32",
+          "minimum": 0.0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "path",
+        "state"
+      ],
+      "type": "object"
     },
     "Filter": {
       "properties": {
@@ -4809,6 +5637,36 @@
         "cols",
         "rows",
         "scores"
+      ],
+      "type": "object"
+    },
+    "FoldedStep": {
+      "description": "One step inside a folded row; its control is the row's.",
+      "properties": {
+        "created_at": {
+          "type": "string"
+        },
+        "new": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "old": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "seq": {
+          "format": "uint64",
+          "minimum": 0.0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "created_at",
+        "seq"
       ],
       "type": "object"
     },
@@ -5298,6 +6156,58 @@
       ],
       "type": "string"
     },
+    "GuideLine": {
+      "additionalProperties": false,
+      "description": "A line drawn on the shown photo, from (`x0`, `y0`) to (`x1`, `y1`) in fractions of the shown frame.",
+      "properties": {
+        "x0": {
+          "format": "double",
+          "type": "number"
+        },
+        "x1": {
+          "format": "double",
+          "type": "number"
+        },
+        "y0": {
+          "format": "double",
+          "type": "number"
+        },
+        "y1": {
+          "format": "double",
+          "type": "number"
+        }
+      },
+      "required": [
+        "x0",
+        "x1",
+        "y0",
+        "y1"
+      ],
+      "type": "object"
+    },
+    "HandValue": {
+      "description": "A value set by hand that Auto would replace.",
+      "properties": {
+        "label": {
+          "description": "The control's name on the panel (\"Exposure\").",
+          "type": "string"
+        },
+        "path": {
+          "description": "The field, an S01 path.",
+          "type": "string"
+        },
+        "section": {
+          "description": "The panel section whose Auto button replaces it (`PanelSection.id`).",
+          "type": "string"
+        }
+      },
+      "required": [
+        "label",
+        "path",
+        "section"
+      ],
+      "type": "object"
+    },
     "HashPendingReq": {
       "additionalProperties": false,
       "properties": {
@@ -5410,7 +6320,7 @@
       "type": "object"
     },
     "HistoryEntry": {
-      "description": "One `history` row (S01 §3.4), as `history` lists it. `document` is `Unreadable` for an `unreadable` entry and for text that does not parse; `readable` is false only for the first.",
+      "description": "One `history` row (S01 §3.4), as `history` lists it; `label` also holds the reason of an `auto` entry and the photo a `paste` came from. `document` is `Unreadable` for an `unreadable` entry and for text that does not parse; `readable` is false only for the first.",
       "properties": {
         "created_at": {
           "type": "string"
@@ -5463,6 +6373,118 @@
         "pinned",
         "readable",
         "seq"
+      ],
+      "type": "object"
+    },
+    "HistoryNameReq": {
+      "additionalProperties": false,
+      "properties": {
+        "hash": {
+          "type": "string"
+        },
+        "name": {
+          "description": "1 to 80 characters; null takes the name away.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "seq": {
+          "format": "uint64",
+          "minimum": 0.0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "hash",
+        "seq"
+      ],
+      "type": "object"
+    },
+    "HistoryRow": {
+      "description": "One row of the History list, ready to draw.",
+      "properties": {
+        "blocked": {
+          "description": "Why the step cannot be opened; None for one that can.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "created_at": {
+          "description": "UTC, `YYYY-MM-DDTHH:MM:SS`, without a zone suffix.",
+          "type": "string"
+        },
+        "detail": {
+          "description": "A second line: Auto's reason, or what a paste changed.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "is_current": {
+          "description": "The photo's edit is this step.",
+          "type": "boolean"
+        },
+        "is_later": {
+          "description": "Undone: Redo leads here. The next edit removes it, unless it has a name or was made in another version.",
+          "type": "boolean"
+        },
+        "kept": {
+          "description": "Kept beside the undo steps (a snapshot, a named step whose neighbours are gone): going there adds a copy.",
+          "type": "boolean"
+        },
+        "name": {
+          "description": "The name a person gave the step.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "new": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "old": {
+          "description": "The value before and after, as the control shows it (\"+35\", \"Daylight\", \"On\"); both or neither.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "section": {
+          "description": "For the icon: a panel section (`light`, `wb`, `colour`, `detail`, `effects`, `geometry`, `optics`), or `retouch`, `masks`, `look`, `auto`, `paste`, `reset`, `version`, `file` (the original, an import, a sync), `several`.",
+          "type": "string"
+        },
+        "seq": {
+          "description": "The step a click goes to; for a folded row its newest one.",
+          "format": "uint64",
+          "minimum": 0.0,
+          "type": "integer"
+        },
+        "steps": {
+          "description": "The steps this row folds, newest first, itself included; empty when it is one step.",
+          "items": {
+            "$ref": "#/definitions/FoldedStep"
+          },
+          "type": "array"
+        },
+        "title": {
+          "description": "\"Blacks\", \"Exposure, Contrast, 2 more\", \"Auto: Muted Slide 70%\", \"Pasted from DSC01408\", \"Original\".",
+          "type": "string"
+        }
+      },
+      "required": [
+        "created_at",
+        "is_current",
+        "is_later",
+        "kept",
+        "section",
+        "seq",
+        "steps",
+        "title"
       ],
       "type": "object"
     },
@@ -5611,6 +6633,14 @@
         "width"
       ],
       "type": "object"
+    },
+    "ImportPageStyle": {
+      "description": "How the Import page draws the copying (S15 §5.2); both draw the same import.",
+      "enum": [
+        "cupboard",
+        "light_table"
+      ],
+      "type": "string"
     },
     "ImportReport": {
       "description": "`shoot::ImportReport`.",
@@ -5981,6 +7011,13 @@
           "format": "uint64",
           "minimum": 0.0,
           "type": "integer"
+        },
+        "files": {
+          "description": "The photos something happened to since the last event of this job, in order; nothing is left out. Only an export and an import send them.",
+          "items": {
+            "$ref": "#/definitions/FileStep"
+          },
+          "type": "array"
         },
         "job": {
           "$ref": "#/definitions/JobId"
@@ -6438,6 +7475,70 @@
           "type": "object"
         }
       ]
+    },
+    "LevelLinesReq": {
+      "additionalProperties": false,
+      "properties": {
+        "doc_json": {
+          "description": "The edit the photo is shown with.",
+          "type": "string"
+        },
+        "lines": {
+          "description": "One line: straighten only (Draw a line). Two to four: straighten, vertical and horizontal (Guided).",
+          "items": {
+            "$ref": "#/definitions/GuideLine"
+          },
+          "type": "array"
+        },
+        "session": {
+          "$ref": "#/definitions/SessionId"
+        },
+        "uncropped": {
+          "description": "The lines were drawn on the whole turned photo of the crop tool, not on the cropped one.",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "doc_json",
+        "lines",
+        "session",
+        "uncropped"
+      ],
+      "type": "object"
+    },
+    "Levelled": {
+      "description": "What the drawn lines make of the edit.",
+      "properties": {
+        "doc": {
+          "$ref": "#/definitions/EditDoc",
+          "description": "The edit with the photo straightened; the edit as it was when `refused` is set. Nothing is stored."
+        },
+        "lines": {
+          "description": "The same lines, in the same order, in fractions of the frame `doc` shows. Send these back with a further line.",
+          "items": {
+            "$ref": "#/definitions/GuideLine"
+          },
+          "type": "array"
+        },
+        "refused": {
+          "description": "Why nothing was changed, as a sentence to show.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "residual_deg": {
+          "description": "Degrees by which the worst line is still off with the best values, also when refused.",
+          "format": "double",
+          "type": "number"
+        }
+      },
+      "required": [
+        "doc",
+        "lines",
+        "residual_deg"
+      ],
+      "type": "object"
     },
     "LibraryChanged": {
       "properties": {
@@ -8536,6 +9637,14 @@
           },
           "type": "array"
         },
+        "source": {
+          "default": null,
+          "description": "The photo `doc_json` was copied from, so History can name it.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "targets": {
           "items": {
             "$ref": "#/definitions/ItemKey"
@@ -8870,6 +9979,50 @@
       ],
       "type": "object"
     },
+    "PreferPair": {
+      "description": "Two versions of one photo that differ in one plain way.",
+      "properties": {
+        "a": {
+          "$ref": "#/definitions/PreferSide"
+        },
+        "b": {
+          "$ref": "#/definitions/PreferSide"
+        },
+        "step": {
+          "description": "This question's place, from 0; ask for `step + 1` next.",
+          "format": "uint32",
+          "minimum": 0.0,
+          "type": "integer"
+        },
+        "total": {
+          "format": "uint32",
+          "minimum": 0.0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "a",
+        "b",
+        "step",
+        "total"
+      ],
+      "type": "object"
+    },
+    "PreferSide": {
+      "properties": {
+        "doc": {
+          "$ref": "#/definitions/EditDoc"
+        },
+        "label": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "doc",
+        "label"
+      ],
+      "type": "object"
+    },
     "PresetCurve": {
       "description": "The preset's curve per channel as `curve::SAMPLES` values (blended toward the diagonal by strength, as the render does); None when the preset has no points for the channel.",
       "properties": {
@@ -9192,7 +10345,12 @@
           "type": "string"
         },
         "preset_id": {
-          "type": "string"
+          "default": null,
+          "description": "The look to try on `doc_json`; absent = `doc_json` as it is (a History step).",
+          "type": [
+            "string",
+            "null"
+          ]
         },
         "request_id": {
           "format": "uint64",
@@ -9217,7 +10375,6 @@
       },
       "required": [
         "doc_json",
-        "preset_id",
         "request_id",
         "session"
       ],
@@ -9326,6 +10483,25 @@
             "null"
           ]
         },
+        "show_tones": {
+          "default": null,
+          "description": "Shows where this range of brightness is, 0..1 from and to: the rest is grey and darker.",
+          "items": {
+            "format": "float",
+            "type": "number"
+          },
+          "maxItems": 2,
+          "minItems": 2,
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "tones_before_curve": {
+          "default": false,
+          "description": "That range is of what the photo's own curve starts from, not of the finished picture.",
+          "type": "boolean"
+        },
         "uncropped": {
           "default": false,
           "description": "The whole turned picture on its bounding canvas, crop ignored (S03 §3.1).",
@@ -9408,6 +10584,54 @@
         "filter",
         "show_paired_jpegs",
         "sort"
+      ],
+      "type": "object"
+    },
+    "QuickEdit": {
+      "additionalProperties": false,
+      "description": "One change of the quick sliders; an absent field stays as it is.",
+      "properties": {
+        "add": {
+          "description": "True: each number is added to what the photo shows. False: it is the value to show, as on the panel's slider.",
+          "type": "boolean"
+        },
+        "contrast": {
+          "default": null,
+          "format": "double",
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "exposure_ev": {
+          "default": null,
+          "format": "double",
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "straighten": {
+          "default": null,
+          "description": "Degrees; never added (`add` must be false).",
+          "format": "double",
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "temp": {
+          "default": null,
+          "description": "Warmth, the panel's Temperature.",
+          "format": "double",
+          "type": [
+            "number",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "add"
       ],
       "type": "object"
     },
@@ -9997,6 +11221,44 @@
       ],
       "type": "string"
     },
+    "SamplePicture": {
+      "properties": {
+        "bytes": {
+          "description": "The true size of this photo's file in the chosen format.",
+          "format": "uint64",
+          "minimum": 0.0,
+          "type": "integer"
+        },
+        "estimated_bytes": {
+          "description": "An estimate for all `files`: this photo's bytes per pixel times their pixels.",
+          "format": "uint64",
+          "minimum": 0.0,
+          "type": "integer"
+        },
+        "height": {
+          "format": "uint32",
+          "minimum": 0.0,
+          "type": "integer"
+        },
+        "path": {
+          "description": "A JPEG to show. With JPEG chosen it is byte for byte the file an export writes; else a picture of it.",
+          "type": "string"
+        },
+        "width": {
+          "format": "uint32",
+          "minimum": 0.0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "bytes",
+        "estimated_bytes",
+        "height",
+        "path",
+        "width"
+      ],
+      "type": "object"
+    },
     "SavedCount": {
       "description": "How many files there are and how many of them, as they are now, have a verified copy in a backup.",
       "properties": {
@@ -10424,6 +11686,43 @@
             },
             "value": {
               "$ref": "#/definitions/PanelLayout"
+            }
+          },
+          "required": [
+            "key",
+            "value"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Whether backing up and clearing the card are shown (S15 §5.2).",
+          "properties": {
+            "key": {
+              "enum": [
+                "show_backup"
+              ],
+              "type": "string"
+            },
+            "value": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "key",
+            "value"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "key": {
+              "enum": [
+                "import_style"
+              ],
+              "type": "string"
+            },
+            "value": {
+              "$ref": "#/definitions/ImportPageStyle"
             }
           },
           "required": [
@@ -11172,6 +12471,16 @@
             }
           ]
         },
+        "also_without_backup": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/TripAlso"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "backup": {
           "$ref": "#/definitions/TripBackup"
         },
@@ -11231,6 +12540,10 @@
         "next": {
           "$ref": "#/definitions/TripStep"
         },
+        "next_without_backup": {
+          "$ref": "#/definitions/TripStep",
+          "description": "The same two while backing up and clearing the card are hidden (setting `show_backup`)."
+        },
         "photos": {
           "format": "uint64",
           "minimum": 0.0,
@@ -11259,6 +12572,7 @@
         "name",
         "never_exported",
         "next",
+        "next_without_backup",
         "photos",
         "rejects"
       ],

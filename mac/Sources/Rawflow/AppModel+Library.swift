@@ -71,7 +71,7 @@ struct MarkChange {
 extension AppModel {
     static let libraryActions: Set<String> = [
         "file.add_folder", "photo.open", "select.all", "select.none", "photo.rate", "photo.pick", "photo.reject",
-        "photo.unflag", "photo.prev", "photo.next", "select.extend", "edit.undo", "edit.redo",
+        "photo.unflag", "photo.prev", "photo.next", "select.extend", "edit.undo", "edit.redo", "view.zoom_in", "view.zoom_out",
     ]
 
     /// Start-up (Tauri `openLibrary`): the last folder when it is still listed and online, else all folders; then
@@ -280,6 +280,9 @@ extension AppModel {
         case "photo.unflag": flag(.none)
         case "edit.undo": undoMarks()
         case "edit.redo": redoMarks()
+        // Four of the slider's steps: fewer often leave as many photos in a row as before.
+        case "view.zoom_in": thumbSize.set(thumbSize.points + 4 * ThumbSize.step, glides: false)
+        case "view.zoom_out": thumbSize.set(thumbSize.points - 4 * ThumbSize.step, glides: false)
         case "photo.prev": moveCursor(-1)
         case "photo.next": moveCursor(1)
         case "select.extend": selection.extend(by: key.hasSuffix("Left") ? -1 : 1, in: items)
@@ -458,7 +461,10 @@ extension AppModel {
 
     func autoLook() {
         let keys = targets.map(\.key)
-        runBatch("Setting the auto look…", lead: "Auto applied to") { try await $0.workflowAutoBatch(AutoBatchReq(targets: keys)) }
+        runBatch("Setting the auto look…", lead: "Auto applied to") {
+            self.batchKeys = Set(keys)
+            return try await $0.workflowAutoBatch(AutoBatchReq(targets: keys))
+        }
     }
 
     private static let nothingCopied = "Nothing copied yet. Copy edits in Edit first."
@@ -469,7 +475,7 @@ extension AppModel {
         if let entries = try? await client.clipboardList() {
             clipboard = entries
             if copied == nil, let top = entries.first {
-                copied = try? JSON(encoding: top.doc)
+                (copied, copiedFrom) = (try? JSON(encoding: top.doc), top.source)
             }
         }
     }
@@ -497,9 +503,9 @@ extension AppModel {
             do {
                 clipboard = try await client.clipboardRemove(ClipboardIndexReq(index: index))
                 if clipboard.isEmpty {
-                    copied = nil
+                    (copied, copiedFrom) = (nil, nil)
                 } else if let top = clipboard.first, copied == nil {
-                    copied = try? JSON(encoding: top.doc)
+                    (copied, copiedFrom) = (try? JSON(encoding: top.doc), top.source)
                 }
             } catch {
                 clipboardError = Self.errorText(error)
@@ -523,9 +529,11 @@ extension AppModel {
         }
     }
 
-    /// "Apply to N selected" in Edit: the open photo's document onto the selection, through the picker.
-    func applyPicker() {
+    /// "Apply to N selected" in Edit: the open photo's document, or that of a History step, onto the selection, through
+    /// the picker.
+    func applyPicker(_ step: JSON? = nil) {
         pasteMode = .apply
+        applying = step
         clipboardError = nil
         Task {
             await readPasteGroups()
@@ -535,13 +543,14 @@ extension AppModel {
 
     /// ⌘V in Edit: paste into the open photo with the groups last chosen (single-entry behaviour: top of the list).
     func pasteNow() {
+        let target = edit.current?.key
         pasteMode = .paste
         Task {
             await copying?.value
             if copied == nil { await loadClipboard() }
             guard copied != nil else { return say(.info, Self.nothingCopied) }
             await readPasteGroups()
-            pasteInto(pasteGroups)
+            pasteInto(pasteGroups, into: target)
         }
     }
 
@@ -556,23 +565,25 @@ extension AppModel {
     func applyPrevious() {
         guard let client, let previous = previousPhoto else { return say(.info, "There is no photo before this one.") }
         guard let hash = previous.key.hash else { return say(.info, "The previous photo has no edit yet.") }
+        let target = edit.current?.key
         pasteMode = .paste
         Task {
             guard let doc = try? await client.libraryState(HashReq(hash: hash)).document.doc else {
                 return say(.info, "The previous photo has no edit yet.")
             }
             await readPasteGroups()
-            pasteInto(pasteGroups, doc: doc)
+            pasteInto(pasteGroups, doc: doc, from: hash, into: target)
         }
     }
 
     /// A click on a "Copied edits" tile in Edit: that entry goes into the open photo with the groups last chosen.
     func pasteEntry(_ entry: ClipboardEntry) {
         guard let doc = try? JSON(encoding: entry.doc) else { return }
+        let target = edit.current?.key
         pasteMode = .paste
         Task {
             await readPasteGroups()
-            pasteInto(pasteGroups, doc: doc)
+            pasteInto(pasteGroups, doc: doc, from: entry.source, into: target)
         }
     }
 
@@ -585,10 +596,15 @@ extension AppModel {
     /// The picker's Paste: the choice is kept (`paste_groups`) and the chosen copy goes to the photos.
     /// In Edit, Paste goes to the open photo and Apply sends the open photo's own document to the selection (Tauri
     /// `session.ts` `paste`, `Edit.tsx` `runBatch`); in Library the copy goes to the selection.
-    func pasteInto(_ groups: [RawflowProtocol.Group], doc selectedDoc: JSON? = nil) {
+    /// `source` is the photo `selectedDoc` was copied from; `target` the photo that was open when Edit's paste was asked.
+    func pasteInto(
+        _ groups: [RawflowProtocol.Group], doc selectedDoc: JSON? = nil, from source: String? = nil, into target: ItemKey? = nil
+    ) {
         pasting = false
         pasteGroups = groups
-        let (mode, inEdit) = (pasteMode, view == .edit)
+        let (mode, inEdit) = (pasteMode, target != nil || view == .edit)
+        // Read now: another photo may be open once what waits is saved.
+        let (open, hash, chosen, picked, step) = (target ?? edit.current?.key, edit.hash, editTargets, targets.map(\.key), applying)
         runBatch("Pasting edits…", lead: "Pasted to") { client in
             do {
                 try await client.settingsSet(
@@ -597,19 +613,30 @@ extension AppModel {
                 self.say(.error, err.message)
             }
             await self.edit.flush()
-            let (doc, keys): (JSON?, [ItemKey])
+            let (doc, from, keys): (JSON?, String?, [ItemKey])
             if inEdit, mode == .apply {
-                (doc, keys) = (self.edit.doc, self.editTargets)
+                (from, keys) = (hash, chosen)
+                doc =
+                    if let step { step } else if let hash, hash != self.edit.hash {
+                        try await client.libraryState(HashReq(hash: hash)).document.doc
+                    } else {
+                        self.edit.doc
+                    }
             } else {
                 await self.copying?.value
-                let chosen = selectedDoc ?? self.copied ?? self.clipboard.first.flatMap { try? JSON(encoding: $0.doc) }
-                (doc, keys) = (chosen, inEdit ? self.edit.current.map { [$0.key] } ?? [] : self.targets.map(\.key))
+                (doc, from) =
+                    if let selectedDoc { (selectedDoc, source) } else if let copied = self.copied {
+                        (copied, self.copiedFrom)
+                    } else {
+                        (self.clipboard.first.flatMap { try? JSON(encoding: $0.doc) }, self.clipboard.first?.source)
+                    }
+                keys = inEdit ? open.map { [$0] } ?? [] : picked
             }
             guard let doc else {
                 self.say(.info, Self.nothingCopied)
                 return nil
             }
-            return try await client.workflowPasteBatch(PasteBatchReq(docJson: doc.text(), groups: groups, targets: keys))
+            return try await client.workflowPasteBatch(PasteBatchReq(docJson: doc.text(), groups: groups, source: from, targets: keys))
         }
     }
 
@@ -620,10 +647,28 @@ extension AppModel {
         return keys
     }
 
-    /// "Auto on N selected" in Edit.
+    /// Auto on these photos: each is measured on its own (S15 §4).
+    func autoFix(_ keys: [ItemKey]) {
+        runBatch("Correcting the photos…", lead: "Auto done on") {
+            self.batchKeys = Set(keys)
+            return try await $0.editAutoBatch(EditAutoBatchReq(scope: .all, targets: keys))
+        }
+    }
+
+    /// The values set by hand in these photos that Auto would replace, for its badge; nil when it could not be asked.
+    func autoReplaces(_ keys: [ItemKey]) async -> AutoReplaces? {
+        let hashes = keys.compactMap(\.hash)
+        guard let client, !hashes.isEmpty else { return nil }
+        return try? await client.editAutoReplaces(EditAutoReplacesReq(hashes: hashes, scope: .all))
+    }
+
+    /// "Suggest looks" in Edit.
     func autoEdit() {
         let keys = editTargets
-        runBatch("Setting the auto look…", lead: "Auto applied to") { try await $0.workflowAutoBatch(AutoBatchReq(targets: keys)) }
+        runBatch("Setting the auto look…", lead: "Auto applied to") {
+            self.batchKeys = Set(keys)
+            return try await $0.workflowAutoBatch(AutoBatchReq(targets: keys))
+        }
     }
 
     /// One batch job on the selection: awaited to its report (the note under the photos: Edit's own `editBatch`
@@ -636,8 +681,8 @@ extension AppModel {
         let inEdit = view == .edit
         func show(_ note: BatchNote?) { if inEdit { editBatch = note } else { batch = note } }
         show(BatchNote(text: doing, report: nil))
-        Task {
-            defer { batchRunning = false }
+        func run() async {
+            await quick.settle()
             await edit.flush()
             do {
                 guard let job = try await start(client) else { return show(nil) }
@@ -662,6 +707,14 @@ extension AppModel {
             } catch {
                 show(BatchNote(text: Self.errorText(error), report: nil, kind: .error))
             }
+        }
+        Task {
+            await run()
+            if !batchKeys.isEmpty {
+                await edit.rereadPhoto()  // before its controls come back, or the next change would go over Auto's
+                batchKeys = []
+            }
+            batchRunning = false
         }
     }
 

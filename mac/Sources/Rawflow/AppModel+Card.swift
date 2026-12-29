@@ -268,7 +268,7 @@ final class CardModel {
 
     /// "Start a new card": forget the restored run and go back to the first step.
     func startNew() {
-        src = nil
+        (src, film) = (nil, nil)
         importPlan = .none
         rows = []
         importRun = .idle
@@ -321,6 +321,8 @@ final class CardModel {
     var copies = true
     var sent: CardImportTripsReq?
     var importRun = CardRun<TripsImportResult>.idle
+    /// The photos of the card in `src`, as the page draws them; anew with each reading of a card.
+    private(set) var film: ImportFilm?
     @ObservationIgnored private var reads = 0
     @ObservationIgnored private var rowReads = 0
     /// The row whose merge is on its way.
@@ -364,6 +366,8 @@ final class CardModel {
         src = from
         importRun = .idle
         importPlan = .checking
+        let photos = ImportFilm(app: app, card: from)
+        film = photos
         do {
             let p = try await client.cardTripsPlan(CardTripsPlanReq(src: from))
             let checked = try await client.cardTripsRows(CardTripsRowsReq(rows: p.trips.map { EditableTrip($0).wire }))
@@ -374,15 +378,19 @@ final class CardModel {
             importPlan = .ready(p.already)
         } catch {
             if at == reads { importPlan = .failed(Self.message(error)) }
+            return
         }
+        if !rows.isEmpty { await photos.read() }
     }
 
     func copy(_ req: CardImportTripsReq) async {
         guard !importRun.running else { return }
         sent = req
+        film?.reel.conflicts = nil
         let res = await start(\.importRun) { try await $0.cardImportTrips(req) } pick: {
             if case .cardImportTrips(let v)? = $0 { v } else { nil }
         }
+        if let res { film?.reel.conflicts = Set(res.report.trips.flatMap(\.report.conflicts)) }
         guard let res, !res.report.cancelled else { return }
         // The trips that are shoots now: a new name with nothing left to copy made no trip. None at all: the card's
         // trips stay as they were (an empty list would mean the newest, unrelated shoot).

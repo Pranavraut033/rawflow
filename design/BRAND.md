@@ -25,8 +25,8 @@ it to the kit; do not type numbers in the view.
 4. **Everything clickable answers within 100 ms:** an 8 % hover fill, a 0.97 press scale with a dim, the hand cursor and a
    focus ring. It fires on release and cancels if the pointer leaves. The target is at least 24 pt each way. It shows a
    busy state while its request runs, and cannot fire twice.
-5. **Never animate** anything frequent or started from the keyboard (views, next and previous photo, cull keys, panel
-   tabs, command menus), the photo canvas, slider tracking, before/after (a hard cut), the histogram, zoom or pan.
+5. **Never animate** anything frequent or started from the keyboard (views, next and previous photo, cull keys, opening
+   an Edit tool by key, command menus), the photo canvas, slider tracking, before/after (a hard cut), the histogram, zoom or pan.
 6. **Reduce Motion:** moves and scales stop; what enters or leaves fades in 150 ms. The shimmer becomes a still tint.
 7. **One scale** for type, space and corners, below. SF Symbols only, never text glyphs such as ⚠ or ★. One tinted
    primary button per view. Quiet text uses the `muted` token.
@@ -54,7 +54,7 @@ it to the kit; do not type numbers in the view.
 .font(.scale(.label)).padding(Scale.Space.m).clipShape(.rect(cornerRadius: Scale.Radius.medium))
 ```
 
-## Film strip (decided 2026-12-27, not built yet)
+## Film strip (decided 2026-12-27, built 2026-12-28 in `KitFilm.swift`)
 
 Photos in a row look like a strip of negatives: this is the brand's mark inside the app. Spec: S15 §5.2a. Tried in
 `wireframes/v2-first-trip.html`; the numbers below are the wireframe's.
@@ -104,6 +104,7 @@ A transition needs an animated change: use it with one of the first two. Where a
 | `.icon(on:)` | a symbol alone; add a `.help` | `Button("Close", systemImage: "xmark", action: close).kitButton(.icon(), tokens)` |
 | `.row(on:)` | a clickable list row | `Button { … } label: { … }.kitButton(.row(on: chosen), tokens)` |
 | `.tile` | a photo or card; outlined on hover, so the photo is never tinted | `Button { … } label: { … }.kitButton(.tile, tokens)` |
+| `.frame` | a `FilmFrame` that is a button: square, and still while pressed, so the strip does not tear | `Button { … } label: { FilmFrame(…) { … } }.kitButton(.frame, tokens)` |
 | `hoverRow` | a row that is not itself a button | `HStack { … }.hoverRow(tokens)` |
 | `.picked` | a card's outline, accent with a tick once picked | `card.picked(on, tokens)` |
 | `.tileRing` | the focus ring of a `.tile` that takes the focus itself | `Button { … }.kitButton(.tile, tokens).tileRing(tokens)` |
@@ -117,7 +118,8 @@ A transition needs an animated change: use it with one of the first two. Where a
 |---|---|---|
 | `KitSlider` | every slider | `KitSlider(value: v, range: -100...100, label: "Exposure", origin: 0, tick: preset, tokens: tokens, set: write, onEditingChanged: gesture)` |
 | `PanelGrid` | the columns of a panel row | `.frame(width: PanelGrid.label, alignment: .leading)` |
-| `PanelSectionHeader` | a section that opens and closes; small buttons at its right | `PanelSectionHeader(title: "Light", open: $open, tokens: tokens) { Button("Reset") { … } }` |
+| `PanelTitle` | the name of what is open at the right of the photo, 44 pt high | `PanelTitle(title: EditTool.masks.title, tokens: tokens) { Button("Delete all") { … } }` |
+| `PanelSectionHeader` | a section that opens and closes, with an icon in Fine-tune; small buttons at its right | `PanelSectionHeader(title: "Light", open: $open, tokens: tokens) { Button("Reset") { … } }` |
 | `PanelSubheader` | a heading inside a section | `PanelSubheader(title: "Tone curve", tokens: tokens) { Button("Reset") { … } }` |
 | `KeyCap` | a key or combination | `KeyCap(KeyMenuItem.symbols("Shift+Cmd+Z"), tokens)` |
 
@@ -130,12 +132,14 @@ handles no keys: the row does.
 **The row grid**, the same in every row, so the sliders line up. Most sliders take two lines, the name and value over a
 slider as wide as the panel; a long list of alike ones (the mixer's eight colours) takes one line each, as here:
 
-| Label | Slider | Value | Reset | "?" | Row height |
-|---|---|---|---|---|---|
-| 84 pt, one line, the full name in the tooltip | fills | 48 pt, right-aligned, fixed-width digits | 20 pt | 20 pt, in learning mode | 26 pt |
+| Label | Reset | Slider | Value | Row height |
+|---|---|---|---|---|
+| 84 pt, one line, the full name in the tooltip | 20 pt | fills | 48 pt, right-aligned, fixed-width digits, ends at the panel's edge | 26 pt |
 
-Keep the reset column while it is empty with `Color.clear`: an empty `Group` takes no space, whatever its frame. A changed
-value is in `text`, an unchanged one in `muted`.
+Reset sits beside the name, also on two lines, and shows only once the value is changed. Keep its place while it is empty
+with `Color.clear`: an empty `Group` takes no space, whatever its frame. There are no step arrows. In learning mode "?" is
+beside the name, or in the heading for the mixer and colour grading; a row with neither keeps a last column of 20 pt. A
+changed value is in `text`, an unchanged one in `muted`.
 
 A closed section with changes of the photo's own says "Edited" at the right of its header, in `muted`; a Reset with nothing
 to reset is off.
@@ -177,7 +181,7 @@ sub-header 12 pt semibold in `text`; control label 12 pt in `muted`.
 | `TripBar` | a trip's steps, the next one's button and one link, in a line 40 pt high | `TripBar(app: app, trip: ref, tokens: tokens)`; `buttons: false` where the view below has the main button |
 | `StepBar` | the steps alone | `StepBar(marks: status.marks, tokens: tokens) { open($0) }` |
 | `FlowButtons` | the way on after a job | `FlowButtons(app: app, status: fresh, tokens: tokens)` |
-| `TripChips` | where a trip stands, under its name in Library's folder list | `TripChips(chips: status.chips, on: picked, tokens: tokens)` |
+| `TripChips` | where a trip stands, under its name in Library's folder list | `TripChips(chips: status.chips(), on: picked, tokens: tokens)` |
 | `PlanBox`, `PlanLine` | a read-only plan before a job | `PlanBox(plan: p, checking: c, label: "…", empty: "…", lines: 4, tokens: tokens, retry: again) { … }` |
 | `RunningLine` | a job's label, "n of N", bar and Cancel; `file: true` names the file at work | `RunningLine(app: app, tokens: tokens, label: "Copying…", job: job) { cancel() }` |
 | `SuccessLine`, `AlertLine`, `FileList` | what came of it | `AlertLine(tokens: tokens, text: why, action: KitAction("Try again") { … })` |
@@ -197,8 +201,8 @@ export). Without room for both, the second is its symbol, with the words in the 
 **A long job** ends where its progress was: `RunningLine`, then `SuccessLine`, whose tick draws itself. If the person is elsewhere by
 then, the tray had the progress; a restore also says it in a toast. Not a progress button here: these jobs run long and need a Cancel.
 
-**Toasts:** a pile as in iOS notifications (`ToastPile`), past Edit's tool rail and under its step bar and versions strip, in the same
-place in every view. All cards are 380 pt wide, five at most, on `.regularMaterial` under a 60 % wash of `surface` with a
+**Toasts:** a pile as in iOS notifications (`ToastPile`), at the top left under where a trip's step bar stands, in the same
+place in every view. They are the only glass the app draws itself; the toolbar's glass is the system's. All cards are 380 pt wide, five at most, on `.regularMaterial` under a 60 % wash of `surface` with a
 `line` hairline; solid under Reduce Transparency. Folded, the newest is in front, two older ones show 10 pt each below it,
 5 % smaller and dimmer without text, and a chip says "2 more". The pointer, the keyboard or a click spreads the pile into a
 list 8 pt apart, stops the countdown, dims the window below the toolbar and shows "Clear all" above the cards, which stay
@@ -208,17 +212,26 @@ neither a new toast nor a click on one takes the focus.
 **Tone curve:** the channels are the curve's own full-width pill, a coloured dot and one letter each (L R G B), full names
 in the tooltips. `SlidingTabs` can neither fill a width nor hold a dot. Reset sits in the sub-header.
 
-**Crop panel:** it takes the place of the tabs while cropping. A title, then Aspect, Rotate, Transform and the "What do
+**Crop panel:** it takes the panel's place while cropping. A title, then Aspect, Rotate, Transform and the "What do
 these do?" fold scroll; the footer stays in place with Reset all at the left, Cancel and Done (the one primary) at the right.
 The photo keeps the frame, the grid and the straighten dial.
+Draw a line and Guided are two chips under Rotate; the four lines of text kept below them hold a hint, and in its place why a
+line changed nothing. Lines on the photo are `text` on a wider line of `bg`, so they read on any photo; Guided adds round
+ends and the picker's magnifier at 3×.
 
-**Retouch panel:** it takes the place of the tabs, as Crop's does. Reset all sits in the title line; Cancel and Done stay in
+**Retouch panel:** it takes the panel's place, as Crop's does. Reset all sits in the title line; Cancel and Done stay in
 the footer. Heal rings are `accent`, red-eye rings `info`, the selected spot's are thicker; each ring lies on a wider line of
 `bg`, so it shows on any photo. Backspace removes the selected spot there, also on a slider, and Return on a slider is Done.
 
-**Versions strip:** one row of `.chip`s over the photo, always the same height, so the photo never moves. A lone version shows
-only "+". A chip turns into a `KitField` to be renamed; a refused name is a toast and the old one stays. Off under a tool or
-in a batch, never hidden. A click gives the focus back to the photo.
+**Version menu:** one menu in the toolbar, "Version: Original". It lists the versions, then what can be done with the open
+one, and last "Try another version" with "Keeps this edit and starts a copy.", off at five. Rename asks for the name in a
+dialog; a refused name is a toast and the old one stays. Off under Retouch, Masks, the picker or a batch, never hidden.
+
+**History:** each row has its section's icon, what changed ("Blacks", "+35 → +25") and the time below. The current step has a
+filled square behind its icon, semibold text and "Now"; undone ones are `muted` and say "Later". The pointer resting on a row
+for 150 ms shows the step on the photo, a click goes there. Steps of one control share a row; "4 steps" opens them in place. The bookmark at a row's end
+names the step at once and opens the name for typing; Return saves, Esc keeps the first name. Named steps also stand under
+"Named" at the top, where a new one goes when its field closes, so nothing moves under the pointer.
 
 **Details:** a click or Return on a description row turns it into a field in place. Return or leaving the field saves, Esc
 cancels; "Saved" shows at the label, a refusal under the row, and the next edit starts with the refused text. A click or
@@ -228,9 +241,12 @@ in `muted`. ↑ and ↓ go through the rows, ← and → change the stars and th
 ## Header and shortcut sheet
 
 - **Toolbar buttons are native:** no `kitButton` in a `.toolbar`. A kit style there takes clicks only on its own 24 pt, not
-  on the whole round button, and upsets the pill's spacing. They stand in the order of the flow:
-  Library and Edit as the switch in the middle, then Card, Export, Backups, Presets, Settings. The open view's symbol is filled, in the
-  accent, with the selected trait; Backups' also while a trip is being backed up.
+  on the whole round button, and upsets the pill's spacing.
+- **Left, in every view:** Back, then Library and Edit as tabs (words with a line under the open one).
+- **In Edit:** the flag and the photo's name, the version menu, Undo and Redo, Before, side by side, the zoom menu,
+  Export (the one tinted button), then More with Card, Backups, Presets and Settings.
+- **Elsewhere:** Card, Export, Backups, Presets, Settings, in the order of the flow. The open view's symbol is filled, in
+  the accent, with the selected trait; Backups' also while a trip is being backed up.
 - **Back** goes to the view before, as in a browser: Card, Export, Back is Card again. Esc does the same, except in Library
   and Edit, where it belongs to the selection, the crop and the panel.
 - **The shortcut sheet** opens with `?`, from the Help menu and from the keyboard button at the right of the footer. It has
@@ -248,12 +264,14 @@ One model for every slider, crop included. The row or the panel handles these ke
 | ⇧ ← / → | ten steps |
 | ⌘ ← / → | a tenth of a step (the value shows the extra decimal) |
 | Return | type a value (decimals with `,` or `.`); Esc leaves the field |
-| Backspace or 0 | reset the control |
-| Tab / ⇧Tab | next / previous region (rail, photo, panel, filmstrip) |
+| Backspace or 0 | reset the control; in History, take the step's name away |
+| N | in History, name or rename the step |
+| Tab / ⇧Tab | next / previous region (photo, panel, tools, filmstrip) |
 | Esc | from the panel back to the photo |
 | ⌥↑ / ⌥↓ | previous / next section header; ← → on a header closes / opens it |
-| 1–3 (panel focused) | the Look, Fine-tune or Details tab |
+| 1–7 (panel or tools focused) | open a tool: Fine-tune, Look, Crop, Masks, Retouch, History, Details |
 
+- **In the tool column** ↑ / ↓ only move and Return opens.
 - **Headers in Edit** open and close with Return, not Space: Space is the hand tool there.
 - **The crop panel is the exception:** with the focus in it, Return and Space press the focused button, and Return on a
   slider types a value. Return anywhere else confirms the crop; Esc cancels it.

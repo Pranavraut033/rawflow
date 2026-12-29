@@ -65,15 +65,17 @@ struct DetailsPanel: View {
 
     /// Width of the label column, the same on every row so the values line up.
     fileprivate static let labelWidth: CGFloat = 110
+    private static let exposureHeight: CGFloat = 52
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            CloseUpsFold(model: model, tokens: tokens)
+            facts
             describe
                 .padding(.horizontal, PanelView.rowPadding)
                 .padding(.vertical, Scale.Space.s)
                 .environment(\.panelSection, Self.description)
-            facts
+            CloseUpsFold(model: model, tokens: tokens)
+            if let details = model.details { everything(details) }
         }
         .task(id: copies) {
             guard copied != nil, (try? await Task.sleep(for: .seconds(1.5))) != nil else { return }
@@ -166,8 +168,8 @@ struct DetailsPanel: View {
 
     private var skeleton: some View {
         VStack(alignment: .leading, spacing: Scale.Space.s) {
-            Skeleton(tokens: tokens).frame(width: Self.labelWidth, height: Scale.Text.body.rawValue)
-            skeletonRows(12)
+            Skeleton(tokens: tokens).frame(height: Self.exposureHeight)
+            skeletonRows(EditModel.iconFacts.count)
         }
         .padding(.horizontal, PanelView.rowPadding)
         .padding(.vertical, Scale.Space.s)
@@ -186,52 +188,152 @@ struct DetailsPanel: View {
     }
 
     private func content(_ details: Details) -> some View {
-        let shown = model.detailsShown
-        return VStack(alignment: .leading, spacing: Scale.Space.l) {
-            VStack(alignment: .leading, spacing: Scale.Space.s) {
-                HStack(spacing: Scale.Space.s) {
-                    heading("Important")
-                    if copied?.control == Self.copyAll { DoneLabel("Copied", tokens) }
-                    Button("Copy all") { copyAll(details) }
-                        .kitButton(.link, tokens)
-                        .help("Copy the description and every detail as text")
-                        .panelStop(Self.copyAll, ring: tokens)
-                        .onPanelKey {
-                            if $0 == .enter { copyAll(details) }
-                            return $0 == .enter
-                        }
-                }
-                VStack(spacing: 0) {
-                    rows(model.importantShown, Self.important)
-                    ForEach(details.missing, id: \.self) { label in
-                        DetailLine(label: label, tokens: tokens) {
-                            Text("not recorded").foregroundStyle(tokens(.muted))
-                        }
-                        .frame(minHeight: UIPolicy.minimumTarget)
-                        .accessibilityElement(children: .combine)
-                    }
-                }
+        VStack(alignment: .leading, spacing: Scale.Space.s) {
+            HStack(alignment: .top, spacing: 0) {
+                ForEach(EditModel.exposureFacts, id: \.self) { exposure($0) }
             }
-            .environment(\.panelSection, Self.important)
-            VStack(alignment: .leading, spacing: Scale.Space.s) {
-                heading("All (A–Z)")
-                KitField(
-                    placeholder: "Filter", text: $model.detailsFilter, symbol: "line.3.horizontal.decrease",
-                    clear: "Clear filter", tokens: tokens)
-                if shown.isEmpty {
-                    HStack {
-                        Text(verbatim: "No detail matches “\(model.detailsFilter)”.").foregroundStyle(tokens(.muted))
-                        Button("Clear filter") { model.detailsFilter = "" }.kitButton(.link, tokens)
+            .frame(height: Self.exposureHeight)
+            VStack(spacing: 0) { ForEach(model.facts(EditModel.iconFacts), id: \.label) { iconRow($0) } }
+            HStack(spacing: Scale.Space.s) {
+                Button("Copy all details") { copyAll(details) }
+                    .kitButton(.link, tokens)
+                    .help("Copy the description and every detail as text")
+                    .panelStop(Self.copyAll, ring: tokens)
+                    .onPanelKey {
+                        if $0 == .enter { copyAll(details) }
+                        return $0 == .enter
                     }
-                } else {
-                    VStack(spacing: 0) { rows(shown, Self.all) }
-                }
+                if copied?.control == Self.copyAll { DoneLabel("Copied", tokens) }
             }
-            .environment(\.panelSection, Self.all)
         }
+        .environment(\.panelSection, Self.important)
         .padding(.horizontal, PanelView.rowPadding)
         .padding(.vertical, Scale.Space.s)
         .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    /// One of the four exposure numbers, large, with its name under it.
+    private func exposure(_ name: String) -> some View {
+        let fact = model.facts([name]).first
+        let stop = PanelStop(section: Self.important, control: name)
+        let act = { if let fact { copy(fact.value, saying: name, at: stop) } }
+        return Button(action: act) {
+            VStack(spacing: Scale.Space.xs / 2) {
+                Text(verbatim: fact.map { Self.short($0) } ?? "–")
+                    .font(.scale(.heading)).fontWeight(.medium).monospacedDigit()
+                    .foregroundStyle(tokens(fact == nil ? .muted : .text))
+                    .lineLimit(1).minimumScaleFactor(0.8)
+                    .opacity(copied == stop ? 0 : 1)
+                    .overlay {
+                        if copied == stop { Image(systemName: "checkmark").foregroundStyle(tokens(.success)) }
+                    }
+                Text(verbatim: name == "Focal length" ? "Focal" : name)
+                    .font(.scale(.caption)).foregroundStyle(tokens(.muted)).lineLimit(1)
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .padding(.horizontal, -Scale.Space.s)
+        }
+        .kitButton(.row(), tokens)
+        .disabled(fact == nil)
+        .help(Text(verbatim: fact.map { "\(name): \($0.value). Click to copy" } ?? "\(name) is not recorded in this file"))
+        .accessibilityLabel(Text(verbatim: "\(name), \(fact?.value ?? "not recorded")"))
+        .accessibilityHint("Copies the value")
+        .panelStop(name, ring: tokens)
+        .onPanelKey {
+            if $0 == .enter { act() }
+            return $0 == .enter
+        }
+    }
+
+    /// "1/250" is a shutter time without its unit; the name under it says so.
+    private static func short(_ fact: Detail2) -> String {
+        fact.label == "Shutter" && fact.value.hasPrefix("1/") ? String(fact.value.dropLast(2)) : fact.value
+    }
+
+    /// The symbol of a fact that stands with an icon instead of a label.
+    private static func symbol(_ label: String) -> String {
+        switch label {
+        case "Camera": "camera"
+        case "Lens": "camera.aperture"
+        case "Captured": "calendar"
+        case "GPS": "mappin.and.ellipse"
+        case "Dimensions": "aspectratio"
+        case "File size": "internaldrive"
+        default: "doc"
+        }
+    }
+
+    /// What a photographer calls it, for the tooltip and VoiceOver.
+    private static func spoken(_ label: String) -> String {
+        switch label {
+        case "Captured": "Date taken"
+        case "GPS": "Place"
+        default: label
+        }
+    }
+
+    private func iconRow(_ fact: Detail2) -> some View {
+        let stop = PanelStop(section: Self.important, control: fact.label)
+        let name = Self.spoken(fact.label)
+        let act = { copy(fact.value, saying: name, at: stop) }
+        return Button(action: act) {
+            HStack(alignment: .firstTextBaseline, spacing: Scale.Space.s) {
+                Image(systemName: Self.symbol(fact.label)).foregroundStyle(tokens(.muted)).frame(width: 20)
+                Text(verbatim: fact.value).fixedSize(horizontal: false, vertical: true)
+                    .opacity(copied == stop ? 0 : 1)
+                    .overlay(alignment: .topLeading) { if copied == stop { DoneLabel("Copied", tokens).fixedSize() } }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            .padding(.vertical, Scale.Space.xs)
+        }
+        .kitButton(.row(), tokens)
+        .help(Text(verbatim: "\(name). Click to copy"))
+        .accessibilityLabel(Text(verbatim: "\(name), \(fact.value)"))
+        .accessibilityHint("Copies the value")
+        .panelStop(fact.label, ring: tokens)
+        .onPanelKey {
+            if $0 == .enter { act() }
+            return $0 == .enter
+        }
+        .padding(.horizontal, -Scale.Space.s)
+    }
+
+    /// Every other fact, with a search. Closed until asked for.
+    private func everything(_ details: Details) -> some View {
+        let open = Binding(
+            get: { model.openSections.contains(Self.all) },
+            set: { on in
+                policy.easeIfClicked(on ? .standard : .exit) {
+                    if on { model.openSections.insert(Self.all) } else { model.openSections.remove(Self.all) }
+                }
+            })
+        return VStack(alignment: .leading, spacing: Scale.Space.xs) {
+            Disclosure(title: "All details", open: open, tokens: tokens).panelStop(nil)
+            if open.wrappedValue {
+                let shown = model.detailsShown
+                VStack(alignment: .leading, spacing: Scale.Space.s) {
+                    KitField(
+                        placeholder: "Search the details", text: $model.detailsFilter, symbol: "magnifyingglass",
+                        clear: "Clear the search", tokens: tokens)
+                    if shown.isEmpty {
+                        HStack {
+                            Text(verbatim: "No detail matches “\(model.detailsFilter)”.").foregroundStyle(tokens(.muted))
+                            Button("Clear the search") { model.detailsFilter = "" }.kitButton(.link, tokens)
+                        }
+                    } else {
+                        VStack(spacing: 0) { rows(shown, Self.all) }
+                    }
+                    if model.detailsFilter.isEmpty, !details.missing.isEmpty {
+                        Text(verbatim: "Not recorded in this file: \(details.missing.joined(separator: ", "))")
+                            .foregroundStyle(tokens(.muted)).fixedSize(horizontal: false, vertical: true)
+                    }
+                }
+                .padding(.bottom, Scale.Space.s)
+                .transition(policy.fade)
+            }
+        }
+        .panelFold(tokens)
+        .environment(\.panelSection, Self.all)
     }
 
     /// A group's heading; ⌥↑ and ⌥↓ stop at it.

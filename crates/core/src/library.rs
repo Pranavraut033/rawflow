@@ -316,6 +316,53 @@ pub struct Progress {
     pub current: Option<PathBuf>,
 }
 
+/// What became of one photo of a running import or export (S15 E9, E10).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "snake_case")]
+pub enum FileState {
+    /// Import: the photo is copied; the copy is not read back yet.
+    Copied,
+    /// Import: the copy, and that of its camera JPEG, was read back and has the hash of the card's file.
+    Checked,
+    /// Import: an earlier import copied and checked it; this one did not read the copy again.
+    Already,
+    /// Export: the file is written and recorded.
+    Written,
+    /// Export: the file of an earlier export is still right; nothing was written.
+    Unchanged,
+    Failed,
+}
+
+/// One photo's news in a running import or export.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+pub struct FileStep {
+    /// Import: the file on the card. Export: the original.
+    pub path: PathBuf,
+    pub state: FileState,
+    /// Export: the photo.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub hash: Option<Hash>,
+    /// Export: the slot of a version that is not the open one, as in the plan's item.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub version: Option<u32>,
+    /// `Failed` only. Export: the code the report has in `failed`. Import: `name_taken`, other files in the trip have
+    /// every name it could get, or the name of its camera JPEG (the photo itself is then in the trip); `copy_failed`, the
+    /// copy could not be made or did not match, and is not in the trip.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub reason: Option<String>,
+}
+
+/// Hears a `FileStep` with the `done` and `total` of that moment; a photo's last step comes before the `Progress`
+/// call that counts it.
+pub type OnFile<'a> = &'a dyn Fn(FileStep, u64, u64);
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
@@ -402,7 +449,8 @@ impl PhotoState {
     }
 }
 
-/// One `history` row (S01 §3.4), as `history` lists it. `document` is `Unreadable` for an
+/// One `history` row (S01 §3.4), as `history` lists it; `label` also holds the reason of an `auto` entry and the photo a
+/// `paste` came from. `document` is `Unreadable` for an
 /// `unreadable` entry and for text that does not parse; `readable` is false only for the first.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
@@ -832,6 +880,8 @@ fn add_columns(c: &mut Connection) -> Result<(), EditError> {
     for (table, column, kind) in [
         // the version that was open when the entry was written; NULL = never versioned then
         ("history", "slot", "INTEGER"),
+        // the name a person gave the step; NULL = none
+        ("history", "name", "TEXT"),
         // the version that was rendered; NULL = the photo's own file
         ("exports", "slot", "INTEGER"),
     ] {
@@ -925,10 +975,12 @@ fn export_state_of(
 mod checks;
 mod clipboard;
 mod copies;
+mod hand;
 mod info;
 mod panel;
 mod runs;
 mod settings;
+mod steps;
 mod versions;
 pub use clipboard::*;
 pub use copies::{copies, copy_plan, restore_copy, CopyKind, CopyPlan, CopyRestored, LibraryCopy};
@@ -936,7 +988,9 @@ pub use info::PhotoInfo;
 pub use panel::*;
 pub use runs::{EditBackup, EditVersion};
 pub(crate) use runs::{ExportedFile, PhotoNow, Put};
-pub use settings::{PanelLayout, Setting, Theme};
+pub(crate) use settings::is_bidi;
+pub use settings::{ImportPageStyle, PanelLayout, Setting, Theme};
+pub use steps::{FoldedStep, HistoryRow, NamedStep};
 pub use versions::{PhotoVersion, PhotoVersions};
 
 pub struct Library {
@@ -1060,16 +1114,16 @@ fn append_edit(
     a: &Append,
 ) -> Result<i64, EditError> {
     let t = now();
-    let insert = |seq: i64, text: &str, origin: Origin| {
+    let insert = |seq: i64, text: &str, origin: Origin, label: Option<&str>| {
         tx.execute(
             "INSERT INTO history(hash, seq, doc_json, origin, label, device, rev, doc_hash, pinned, created_at, slot)
-             VALUES(?1, ?2, ?3, ?4, NULL, ?5, NULL, NULL, 0, ?6, (SELECT slot FROM versions WHERE hash = ?1 AND open))",
-            params![hash, seq, text, origin.as_str(), device, t],
+             VALUES(?1, ?2, ?3, ?4, ?7, ?5, NULL, NULL, 0, ?6, (SELECT slot FROM versions WHERE hash = ?1 AND open))",
+            params![hash, seq, text, origin.as_str(), device, t, label],
         )
     };
     let mut seq = st.next_seq;
     if let Some(prior) = &a.prior {
-        insert(seq, prior, Origin::Initial)?;
+        insert(seq, prior, Origin::Initial, None)?;
         seq += 1;
     }
     // the unpinned entries above the cursor (a redo tail) go first; steps of other versions stay, and then the open
@@ -1077,26 +1131,32 @@ fn append_edit(
     if let Some(c) = st.cursor {
         if versions::drop_undone(tx, hash, c)? {
             let now_doc = st.doc_json.clone().unwrap_or_else(implicit_text);
-            insert(seq, &now_doc, Origin::Version)?;
+            insert(seq, &now_doc, Origin::Version, None)?;
             versions::label_opened(tx, hash, seq)?;
             seq += 1;
         }
     }
-    insert(seq, a.canon, a.origin)?;
+    // why it was made, or where it came from; `state.reason` holds only the current look's
+    let label = a
+        .reason
+        .filter(|_| matches!(a.origin, Origin::Auto | Origin::Paste));
+    insert(seq, a.canon, a.origin, label)?;
     let unpinned: i64 = tx.query_row(
         "SELECT COUNT(*) FROM history WHERE hash = ?1 AND pinned = 0",
         [hash],
         |r| r.get(0),
     )?;
     if unpinned > MAX_UNPINNED {
-        tx.execute(
-            "DELETE FROM history WHERE hash = ?1 AND pinned = 0 AND seq IN
-               (SELECT seq FROM history WHERE hash = ?1 AND pinned = 0 AND seq != ?2 ORDER BY seq LIMIT ?3)",
-            params![hash, seq, unpinned - MAX_UNPINNED],
+        let oldest_kept: i64 = tx.query_row(
+            "SELECT seq FROM history WHERE hash = ?1 AND pinned = 0 ORDER BY seq LIMIT 1 OFFSET ?2",
+            params![hash, unpinned - MAX_UNPINNED],
+            |r| r.get(0),
         )?;
+        steps::drop_steps(tx, hash, "seq < ?2", oldest_kept)?;
     }
     let (look_source, reason) = match a.origin {
-        Origin::Auto => ("auto".to_string(), a.reason.map(str::to_string)),
+        // Auto without a reason corrected values and chose no look (S15 §3.4): the look's source and reason stay.
+        Origin::Auto if a.reason.is_some() => ("auto".to_string(), a.reason.map(str::to_string)),
         Origin::Preset => ("manual".to_string(), a.reason.map(str::to_string)),
         Origin::Reset => ("default".to_string(), None),
         _ => (st.look_source.clone(), st.reason.clone()),
@@ -1165,7 +1225,7 @@ fn write_doc(
     let canon = doc.to_canonical_json();
     if current.to_canonical_json() == canon {
         let (source, why) = match origin {
-            Origin::Auto => ("auto", reason.map(str::to_string)),
+            Origin::Auto if reason.is_some() => ("auto", reason.map(str::to_string)),
             Origin::Preset => ("manual", reason.map(str::to_string)),
             _ => return Ok(None),
         };
@@ -1674,7 +1734,7 @@ fn cached(out: &Path) -> bool {
 /// S04 item 27: removes the least recently used files until `dir` holds at most `cap` bytes;
 /// `keep` (the file just written) stays; temp files (`*.tmp`, a write in progress) are neither
 /// counted nor removed. Returns the bytes left.
-fn enforce_cap(dir: &Path, cap: u64, keep: Option<&Path>) -> u64 {
+pub(crate) fn enforce_cap(dir: &Path, cap: u64, keep: Option<&Path>) -> u64 {
     let Ok(rd) = std::fs::read_dir(dir) else {
         return 0;
     };
@@ -2768,6 +2828,7 @@ impl Library {
         }
         self.batch(
             items,
+            &HashMap::new(),
             origin,
             |it| it.hash.as_str(),
             |it, _| Planned {
@@ -2786,13 +2847,28 @@ impl Library {
         origin: Origin,
         plan: impl Fn(&EditDoc) -> Planned,
     ) -> Result<BatchReport, EditError> {
+        self.replace_batch_with(&[], hashes, origin, plan)
+    }
+
+    /// `commit_batch_with` that takes the place of the batch `done` (its report's `changed` list): in one transaction
+    /// each photo of `done` first goes back to its edit from before that batch, so `plan` starts from there and one
+    /// undo step is left. A photo edited since is skipped (`E_BATCH_STALE`); one of `done` not in `hashes` is left alone.
+    pub(crate) fn replace_batch_with(
+        &self,
+        done: &[(Hash, u64)],
+        hashes: &[Hash],
+        origin: Origin,
+        plan: impl Fn(&EditDoc) -> Planned,
+    ) -> Result<BatchReport, EditError> {
         check_batch(hashes.iter().map(String::as_str), hashes.len())?;
-        self.batch(hashes, origin, |h| h.as_str(), |_, cur| plan(cur))
+        let back = done.iter().map(|(h, seq)| (h.as_str(), *seq)).collect();
+        self.batch(hashes, &back, origin, |h| h.as_str(), |_, cur| plan(cur))
     }
 
     fn batch<I>(
         &self,
         items: &[I],
+        back: &HashMap<&str, u64>,
         origin: Origin,
         hash: impl Fn(&I) -> &str,
         plan: impl Fn(&I, &EditDoc) -> Planned,
@@ -2804,7 +2880,21 @@ impl Library {
             let mut rep = BatchReport::default();
             for (n, it) in items.iter().enumerate() {
                 let h = hash(it);
-                match batch_one(&tx, device, h, origin, |cur| plan(it, cur))? {
+                let undone = match back.get(h) {
+                    Some(seq) => undo_one(&tx, device, h, *seq)?,
+                    None => Outcome::Unchanged,
+                };
+                let done = match &undone {
+                    Outcome::Skipped(code) => Outcome::Skipped(code),
+                    _ => batch_one(&tx, device, h, origin, |cur| plan(it, cur))?,
+                };
+                // Back where it started: the step this call replaces must not stay behind Redo.
+                if let (Some(&seq), Outcome::Changed(_), Outcome::Unchanged) =
+                    (back.get(h), &undone, &done)
+                {
+                    steps::drop_steps(&tx, h, "seq = ?2", seq as i64)?;
+                }
+                match done {
                     Outcome::Changed(seq) => rep.changed.push((h.to_string(), seq)),
                     Outcome::Unchanged => rep.unchanged.push(h.to_string()),
                     Outcome::Skipped(code) => rep
@@ -2924,28 +3014,12 @@ impl Library {
     /// does. `false` = it equals the current document, nothing written. An unreadable stored
     /// document is left as it is until `reset`.
     pub fn restore(&self, hash: &str, seq: u64) -> Result<bool, EditError> {
-        let unknown = || EditError::HistoryUnknown {
-            seq: i64::try_from(seq).unwrap_or(i64::MAX),
-        };
-        let at = i64::try_from(seq).map_err(|_| unknown())?;
         let device = &self.device;
         self.with(|c| {
             let tx = write_tx(c)?;
             let st = state_row(&tx, hash)?;
             let current = readable(&st)?;
-            let entry: Option<(String, String)> = tx
-                .query_row(
-                    "SELECT origin, doc_json FROM history WHERE hash = ?1 AND seq = ?2",
-                    params![hash, at],
-                    |r| Ok((r.get(0)?, r.get(1)?)),
-                )
-                .optional()?;
-            let (origin, text) = entry.ok_or_else(unknown)?;
-            let doc = match EditDoc::parse(&text) {
-                Ok(Loaded::Current(d)) if origin != "unreadable" => d,
-                Ok(Loaded::Newer { v, .. }) => return Err(EditError::DocNewer { v }),
-                _ => return Err(EditError::DocParse),
-            };
+            let doc = steps::entry(&tx, hash, seq)?.doc;
             let canon = doc.to_canonical_json();
             if current.to_canonical_json() == canon {
                 return Ok(false);

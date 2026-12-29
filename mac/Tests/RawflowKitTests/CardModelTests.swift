@@ -107,7 +107,7 @@ func a_refused_free_result_is_shown_not_treated_as_success() async throws {
 /// A trip's status as the core sends it.
 private func tripStatus(exports: Int, trip: String = #""Lisbon""#) -> String {
     let card = trip == "null" ? "null" : #"{"freeable":0,"freeable_bytes":0,"freed":false,"on_card":3,"present":true}"#
-    return #"{"also":null,"backup":{"edits":{"files":1,"saved":0},"exports":{"files":\#(exports),"saved":0},"last_run":null,"raw_dests":[],"raws":{"files":3,"saved":0},"videos":{"files":0,"saved":0}},"card":\#(card),"changed":0,"culled":true,"edited":3,"exported":\#(exports),"exports_dirs":[],"folder":7,"name":"Lisbon","never_exported":\#(3 - exports),"next":"back_up","photos":3,"rejects":0,"trip":\#(trip)}"#
+    return #"{"also":null,"also_without_backup":null,"backup":{"edits":{"files":1,"saved":0},"exports":{"files":\#(exports),"saved":0},"last_run":null,"raw_dests":[],"raws":{"files":3,"saved":0},"videos":{"files":0,"saved":0}},"card":\#(card),"changed":0,"culled":true,"edited":3,"exported":\#(exports),"exports_dirs":[],"folder":7,"name":"Lisbon","never_exported":\#(3 - exports),"next":"back_up","next_without_backup":"done","photos":3,"rejects":0,"trip":\#(trip)}"#
 }
 
 private let lisbon = TripStatusReq(folder: 7, trip: nil)
@@ -345,4 +345,29 @@ func the_chosen_import_folder_is_kept() async throws {
     guard case .object(let o) = set else { Issue.record("not an object"); return }
     #expect(o["key"] == .string("import_root"))
     #expect(o["value"] == .string("/Volumes/SSD/Photos"))
+}
+
+/// The import's news reaches the film the page draws, also when Import was pressed before the photos were listed.
+@MainActor
+@Test
+func the_film_is_the_cards_photos_and_follows_the_steps() async throws {
+    let (app, pipe, client, ring) = try await fakeApp()
+    defer { withExtendedLifetime(ring) {} }
+    let model = app.card
+    let trip = #""already":0,"bytes":2,"end":"2026-12-09","joins":null,"name":"Lisbon","photos":2,"start":"2026-12-09","videos":0"#
+    let serve = Player(pipe, client)
+    serve.answers = [
+        .cardTripsPlan: #"{"already":0,"default_root":"/p","left_out":{},"src":"/c","trips":[{\#(trip)}]}"#,
+        .cardTripsRows: #"{"problem":null,"rows":[{\#(trip),"include":true}],"selected":[],"tags":["new_trip"]}"#,
+        .cardPhotos: #"[{"already":false,"bytes":1,"day":"2026-12-09","name":"A.NEF","path":"/c/A.NEF"},{"already":true,"bytes":1,"day":"2026-12-09","name":"B.NEF","path":"/c/B.NEF"}]"#,
+    ]
+    serve.held = [.cardPhotos]
+    let read = Task { await model.read("/c") }
+    await until("asked") { serve.reqs(.cardPhotos).count == 1 }
+    let film = try #require(model.film)
+    #expect(model.importPlan.value != nil && film.reading)
+    film.reel.apply([FileStep(hash: nil, path: "/c/A.NEF", reason: nil, state: .checked, version: nil)])
+    await serve.letGo(.cardPhotos)
+    await read.value
+    #expect(film.reel.frames.map(\.state) == [.checked, .waiting] && !film.reading && model.film === film)
 }

@@ -13,7 +13,7 @@ public enum AppView: String, CaseIterable, Sendable {
     public var help: String {
         switch self {
         case .library: "Arrow keys move · Enter or E opens Edit"
-        case .edit: "← → change photo in the filmstrip · double-click or Backspace resets the slider · G opens the grid"
+        case .edit: "Press and hold the photo to see it before your edits · double-click to zoom · ← → next photo · G opens the grid"
         case .export: "Esc goes back"
         case .settings: "Changes apply at once · Esc goes back"
         case .card: "Esc goes back · ⌘O chooses the card folder · Cull: ← → move, Space tick, P keep, X reject, U clear"
@@ -42,6 +42,9 @@ public struct Navigation: Equatable, Sendable {
 
     /// Esc goes back too, except in Library and Edit: there it belongs to the selection, the crop and the panel.
     public var escGoesBack: Bool { canGoBack && view != .library && view != .edit }
+
+    /// Back no longer leads to `views`.
+    public mutating func forget(_ views: Set<AppView>) { history.removeAll(where: views.contains) }
 
     public mutating func back() {
         if let last = history.popLast() { view = last }

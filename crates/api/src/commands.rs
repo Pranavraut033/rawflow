@@ -13,17 +13,23 @@ use crate::jobs::{
     SettingsChanged,
 };
 use crate::jobs::{JobKind, JobTable};
+use rawflow_core::auto::{AutoFix, AutoPartId, AutoReplaces, AutoScope};
 use rawflow_core::details::{self, Details};
 use rawflow_core::edit::{
     self, CropHandle, CropNudge, CropSwap, CurveChannel, CurveEdit, CurveOp, EditDoc, EditError,
-    ExplainPlan, FineTune, Group, HslTab, Loaded, LocalEdit, LocalMask, LocalOp,
+    ExplainPlan, FineTune, Group, HslTab, Loaded, LocalEdit, LocalMask, LocalOp, PreferPair,
+    QuickEdit,
 };
 use rawflow_core::exif;
-use rawflow_core::export::{self, ExportPlan, ExportSettings};
+use rawflow_core::export::{
+    self, ExportPlan, ExportPresets, ExportSample, ExportSettings, SampleCache,
+};
+use rawflow_core::level::{GuideLine, Levelled};
 use rawflow_core::library::{
     BatchReport, CopyPlan, CopyRestored, Counts, ExportState, Flag, Folder, FolderId, GridOptions,
-    Hash, HistoryEntry, Item, ItemKey, Library, LibraryCopy, Meta, Origin, PanelChange, PanelRun,
-    PanelState, PhotoInfo, PhotoState, PhotoVersions, Progress, Query, Setting, ThumbKind,
+    Hash, HistoryEntry, HistoryRow, Item, ItemKey, Library, LibraryCopy, Meta, Origin, PanelChange,
+    PanelRun, PanelState, PhotoInfo, PhotoState, PhotoVersions, Progress, Query, Setting,
+    ThumbKind,
 };
 use rawflow_core::local::Skip;
 use rawflow_core::preset::{self, InstallOutcome};
@@ -64,6 +70,8 @@ pub struct AppState {
     pub jobs: JobTable,
     /// The adaptive panel's app run (S10 §2.4): one per serve process or app window.
     pub panel: Mutex<PanelRun>,
+    /// The photo `export_sample` rendered last.
+    pub sample: SampleCache,
 }
 
 impl AppState {
@@ -79,6 +87,7 @@ impl AppState {
             engine,
             jobs: JobTable::default(),
             panel: Mutex::default(),
+            sample: SampleCache::default(),
         }
     }
 
@@ -107,6 +116,7 @@ impl AppState {
             engine,
             jobs: JobTable::default(),
             panel: Mutex::default(),
+            sample: SampleCache::default(),
         }
     }
 
@@ -341,6 +351,38 @@ pub struct ExportPlanReq {
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
+pub struct ExportSampleReq {
+    /// The photo to show.
+    pub key: ItemKey,
+    /// The photos the estimate is for.
+    pub all: Vec<ItemKey>,
+    pub settings: ExportSettings,
+}
+
+/// Request of `export_preset_use` and `export_preset_remove`; names are compared without case.
+#[derive(Debug, Clone, Deserialize, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields)]
+pub struct ExportPresetReq {
+    pub name: String,
+}
+
+/// Request of `export_preset_save`: `settings` as the page shows them, with the folder in `dest` (empty: the preset has
+/// none).
+#[derive(Debug, Clone, Deserialize, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields)]
+pub struct ExportPresetSaveReq {
+    pub name: String,
+    pub settings: ExportSettings,
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields)]
 pub struct ExportRunReq {
     pub plan: ExportPlan,
 }
@@ -385,6 +427,13 @@ pub struct PreviewRenderReq {
     #[serde(default)]
     #[cfg_attr(feature = "ts", ts(optional))]
     pub show_mask: Option<u32>,
+    /// Shows where this range of brightness is, 0..1 from and to: the rest is grey and darker.
+    #[serde(default)]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub show_tones: Option<[f32; 2]>,
+    /// That range is of what the photo's own curve starts from, not of the finished picture.
+    #[serde(default)]
+    pub tones_before_curve: bool,
 }
 
 #[derive(Debug, Clone, Deserialize, Serialize)]
@@ -396,7 +445,10 @@ pub struct PreviewHoverReq {
     #[cfg_attr(feature = "ts", ts(type = "number"))]
     pub request_id: u64,
     pub doc_json: String,
-    pub preset_id: String,
+    /// The look to try on `doc_json`; absent = `doc_json` as it is (a History step).
+    #[serde(default)]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub preset_id: Option<String>,
     /// Render this view (as the main frame) instead of the whole picture at long edge 320.
     #[serde(default)]
     #[cfg_attr(feature = "ts", ts(optional))]
@@ -476,6 +528,18 @@ pub struct RestoreReq {
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(deny_unknown_fields)]
+pub struct HistoryNameReq {
+    pub hash: Hash,
+    #[cfg_attr(feature = "ts", ts(type = "number"))]
+    pub seq: u64,
+    /// 1 to 80 characters; null takes the name away.
+    pub name: Option<String>,
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields)]
 pub struct SnapshotReq {
     pub hash: Hash,
     pub label: String,
@@ -504,6 +568,10 @@ pub struct MigrateReq {
 #[serde(deny_unknown_fields)]
 pub struct PasteBatchReq {
     pub doc_json: String,
+    /// The photo `doc_json` was copied from, so History can name it.
+    #[serde(default)]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub source: Option<Hash>,
     pub groups: Vec<Group>,
     pub targets: Vec<ItemKey>,
 }
@@ -523,6 +591,69 @@ pub struct ApplyPresetBatchReq {
 #[serde(deny_unknown_fields)]
 pub struct AutoBatchReq {
     pub targets: Vec<ItemKey>,
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields)]
+pub struct EditAutoReq {
+    pub hash: Hash,
+    pub scope: AutoScope,
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields)]
+pub struct EditAutoTakeBackReq {
+    pub hash: Hash,
+    /// The `id` of a part of the last Auto.
+    pub part: AutoPartId,
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields)]
+pub struct EditAutoReplacesReq {
+    /// One photo is measured and gives the exact values; several are counted from their history, without a decode.
+    pub hashes: Vec<Hash>,
+    /// The Auto button that carries the badge.
+    pub scope: AutoScope,
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields)]
+pub struct EditAutoBatchReq {
+    pub targets: Vec<ItemKey>,
+    pub scope: AutoScope,
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields)]
+pub struct EditQuickBatchReq {
+    pub targets: Vec<ItemKey>,
+    /// Counted from the values at the start of the drag, not from the last call.
+    pub edit: QuickEdit,
+    /// The `changed` list of the last reply in the same drag, which this call takes the place of; empty for the first.
+    #[cfg_attr(feature = "ts", ts(type = "Array<[string, number]>"))]
+    pub replaces: Vec<(Hash, u64)>,
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields)]
+pub struct EditPreferPairReq {
+    /// The photo's edit, then the document of the side chosen last.
+    pub doc_json: String,
+    /// 0 at the start, then the last pair's `step` + 1.
+    pub step: u32,
 }
 
 #[derive(Debug, Clone, Deserialize, Serialize)]
@@ -679,6 +810,20 @@ pub struct PickWhiteReq {
     pub doc_json: String,
     pub u: f32,
     pub v: f32,
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(deny_unknown_fields)]
+pub struct LevelLinesReq {
+    pub session: SessionId,
+    /// The edit the photo is shown with.
+    pub doc_json: String,
+    /// One line: straighten only (Draw a line). Two to four: straighten, vertical and horizontal (Guided).
+    pub lines: Vec<GuideLine>,
+    /// The lines were drawn on the whole turned photo of the crop tool, not on the cropped one.
+    pub uncropped: bool,
 }
 
 #[derive(Debug, Clone, Deserialize, Serialize)]
@@ -1031,6 +1176,45 @@ pub fn library_history(
     Ok(state.library()?.history(&req.hash)?)
 }
 
+/// S15 §3.7: the History list, every label and value finished.
+pub fn library_history_rows(
+    state: &AppState,
+    _events: &dyn Emit,
+    req: HashReq,
+) -> Result<Vec<HistoryRow>, IpcError> {
+    Ok(state.library()?.history_rows(&req.hash)?)
+}
+
+pub fn library_history_go(
+    state: &AppState,
+    events: &dyn Emit,
+    req: RestoreReq,
+) -> Result<bool, IpcError> {
+    let wrote = state.library()?.go_to_step(&req.hash, req.seq)?;
+    if wrote {
+        changed(events, vec![req.hash], false);
+    }
+    Ok(wrote)
+}
+
+pub fn library_history_name(
+    state: &AppState,
+    _events: &dyn Emit,
+    req: HistoryNameReq,
+) -> Result<(), IpcError> {
+    Ok(state
+        .library()?
+        .name_step(&req.hash, req.seq, req.name.as_deref())?)
+}
+
+pub fn library_history_doc(
+    state: &AppState,
+    _events: &dyn Emit,
+    req: RestoreReq,
+) -> Result<EditDoc, IpcError> {
+    Ok(state.library()?.step_doc(&req.hash, req.seq)?)
+}
+
 pub fn library_undo_batch(
     state: &AppState,
     events: &dyn Emit,
@@ -1207,6 +1391,64 @@ pub fn export_plan(
 ) -> Result<ExportPlan, IpcError> {
     let lib = state.library()?;
     Ok(export::plan(&lib, &req.keys, &req.settings)?)
+}
+
+/// One photo as it would be exported, its true file size and an estimate for all.
+pub fn export_sample(
+    state: &AppState,
+    _events: &dyn Emit,
+    req: ExportSampleReq,
+) -> Result<ExportSample, IpcError> {
+    let lib = state.library()?;
+    let (key, all) = (&req.key, &req.all);
+    Ok(export::sample(
+        &lib,
+        &state.sample,
+        key,
+        all,
+        &req.settings,
+    )?)
+}
+
+pub fn export_presets(
+    state: &AppState,
+    _events: &dyn Emit,
+    _req: (),
+) -> Result<ExportPresets, IpcError> {
+    Ok(export::export_presets(&*state.library()?)?)
+}
+
+pub fn export_preset_use(
+    state: &AppState,
+    events: &dyn Emit,
+    req: ExportPresetReq,
+) -> Result<ExportPresets, IpcError> {
+    let lib = state.library()?;
+    let keys = export::preset_use(&lib, &req.name)?;
+    if !keys.is_empty() {
+        events.emit(Event::SettingsChanged(SettingsChanged { keys }));
+    }
+    Ok(export::export_presets(&lib)?)
+}
+
+pub fn export_preset_save(
+    state: &AppState,
+    _events: &dyn Emit,
+    req: ExportPresetSaveReq,
+) -> Result<ExportPresets, IpcError> {
+    let lib = state.library()?;
+    export::preset_save(&lib, &req.name, &req.settings)?;
+    Ok(export::export_presets(&lib)?)
+}
+
+pub fn export_preset_remove(
+    state: &AppState,
+    _events: &dyn Emit,
+    req: ExportPresetReq,
+) -> Result<ExportPresets, IpcError> {
+    let lib = state.library()?;
+    export::preset_remove(&lib, &req.name)?;
+    Ok(export::export_presets(&lib)?)
 }
 
 // ---------- edit, auto, presets, settings: quick ----------
@@ -1506,6 +1748,79 @@ pub fn edit_auto_noise(
         changed(events, vec![req.hash], false);
     }
     Ok(doc)
+}
+
+/// Auto for one photo at one of its sizes (S15 §3.4): one history step, one undo.
+pub fn edit_auto(
+    state: &AppState,
+    events: &dyn Emit,
+    req: EditAutoReq,
+) -> Result<AutoFix, IpcError> {
+    let done = auto::fix(&*state.library()?, &state.engine, &req.hash, req.scope)?;
+    if done.wrote {
+        changed(events, vec![req.hash], false);
+    }
+    Ok(done)
+}
+
+/// One part of the last Auto taken back, with the value that was set by hand before it; the others stay.
+pub fn edit_auto_take_back(
+    state: &AppState,
+    events: &dyn Emit,
+    req: EditAutoTakeBackReq,
+) -> Result<EditDoc, IpcError> {
+    let (doc, wrote) = auto::take_back(&*state.library()?, &req.hash, req.part)?;
+    if wrote {
+        changed(events, vec![req.hash], false);
+    }
+    Ok(doc)
+}
+
+/// The badge of the Auto buttons: the values set by hand that Auto would replace.
+pub fn edit_auto_replaces(
+    state: &AppState,
+    _events: &dyn Emit,
+    req: EditAutoReplacesReq,
+) -> Result<AutoReplaces, IpcError> {
+    Ok(auto::auto_replaces(
+        &*state.library()?,
+        &state.engine,
+        &req.hashes,
+        req.scope,
+    )?)
+}
+
+/// The quick sliders on the selected photos (S15 §2 L3).
+pub fn edit_quick_batch(
+    state: &AppState,
+    events: &dyn Emit,
+    req: EditQuickBatchReq,
+) -> Result<BatchReport, IpcError> {
+    let rep = workflow::quick_batch(&*state.library()?, &req.edit, &req.targets, &req.replaces)?;
+    let mut ch = batch_changed(&rep, &req.targets).unwrap_or(LibraryChanged {
+        hashes: vec![],
+        folders: false,
+    });
+    // A drag back to its start leaves a photo as it was: not in `changed`, but its thumbnail differs from the last one.
+    ch.hashes.extend(
+        rep.unchanged
+            .iter()
+            .filter(|h| req.replaces.iter().any(|(r, _)| r == *h))
+            .cloned(),
+    );
+    if ch.folders || !ch.hashes.is_empty() {
+        changed(events, ch.hashes, ch.folders);
+    }
+    Ok(rep)
+}
+
+/// The next question of "Which do you prefer?" (S15 §4); null after the last. The UI commits the document chosen last.
+pub fn edit_prefer_pair(
+    _state: &AppState,
+    _events: &dyn Emit,
+    req: EditPreferPairReq,
+) -> Result<Option<PreferPair>, IpcError> {
+    Ok(edit::prefer_pair(&parse_doc(&req.doc_json)?, req.step)?)
 }
 
 pub fn auto_reason_parts(
@@ -2063,8 +2378,15 @@ pub fn export_run(
         Err(_) => None,
     };
     spawn(state, events, JobKind::ExportRun, None, move |job| {
-        let progress = |p| job.progress(p);
-        let rep = export::run_locked(&lib, &req.plan, lock, &progress, &job.cancel)?;
+        job.state.sample.clear();
+        let rep = export::run_steps(
+            &lib,
+            &req.plan,
+            lock,
+            &|p| job.progress(p),
+            &|step, done, total| job.file(step, done, total),
+            &job.cancel,
+        )?;
         let ch = (!rep.written.is_empty()).then(|| LibraryChanged {
             hashes: rep.written.clone(),
             folders: false,
@@ -2133,6 +2455,7 @@ pub fn workflow_paste_batch(
         let rep = workflow::paste_batch(
             &lib,
             &doc,
+            req.source.as_deref(),
             &req.groups,
             &req.targets,
             &|p| batch_progress(job, p),
@@ -2185,6 +2508,26 @@ pub fn workflow_auto_batch(
     })
 }
 
+/// Auto on several photos (S15 §4). The same job kind as the auto look, so the two never run together.
+pub fn edit_auto_batch(
+    state: &Arc<AppState>,
+    events: &Arc<dyn Emit>,
+    req: EditAutoBatchReq,
+) -> Result<JobId, IpcError> {
+    let lib = state.library()?;
+    spawn(state, events, JobKind::AutoBatch, None, move |job| {
+        let rep = workflow::auto_fix_batch(
+            &lib,
+            req.scope,
+            &req.targets,
+            &|p| batch_progress(job, p),
+            &job.cancel,
+        )?;
+        let ch = batch_changed(&rep, &req.targets);
+        Ok((JobResult::AutoBatch(rep), ch))
+    })
+}
+
 // ---------- preview ----------
 
 pub fn preview_backend(
@@ -2200,6 +2543,7 @@ pub fn preview_open(
     _events: &dyn Emit,
     req: PreviewOpenReq,
 ) -> Result<SessionId, IpcError> {
+    state.sample.clear(); // the person has left the Export page
     let library = state.library().ok();
     if library.is_some_and(|lib| lib.is_replaced(&req.path).unwrap_or(false)) {
         return Err(EditError::FileUnreadable {
@@ -2281,6 +2625,8 @@ pub fn preview_render(
             dragging: req.dragging,
             uncropped: req.uncropped,
             show_mask: req.show_mask,
+            show_tones: req.show_tones,
+            tones_before_curve: req.tones_before_curve,
         },
     );
     notice(state, events);
@@ -2293,9 +2639,10 @@ pub fn preview_hover(
     req: PreviewHoverReq,
 ) -> Result<Vec<u8>, IpcError> {
     let doc = parse_doc(&req.doc_json)?;
+    let preset = req.preset_id.as_deref();
     let r = state
         .engine
-        .hover_doc(req.session, req.request_id, &doc, &req.preset_id, req.view);
+        .hover_doc(req.session, req.request_id, &doc, preset, req.view);
     notice(state, events);
     Ok(frame_bytes(r?))
 }
@@ -2373,6 +2720,18 @@ pub fn preview_crop_frame(
 }
 
 /// The place on the decoded frame (what a `Spot` stores) under a click on the shown frame.
+/// The edit straightened by drawn lines (S15 §3.5). Nothing is stored: the UI commits `doc`, which is one undo.
+pub fn preview_level_lines(
+    state: &AppState,
+    _events: &dyn Emit,
+    req: LevelLinesReq,
+) -> Result<Levelled, IpcError> {
+    let doc = parse_doc(&req.doc_json)?;
+    Ok(state
+        .engine
+        .level_lines(req.session, &doc, &req.lines, req.uncropped)?)
+}
+
 pub fn preview_retouch_point(
     state: &AppState,
     _events: &dyn Emit,

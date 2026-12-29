@@ -352,6 +352,10 @@ const BUILT: &[&str] = &[
     "library_restore",
     "library_snapshot",
     "library_history",
+    "library_history_rows",
+    "library_history_go",
+    "library_history_name",
+    "library_history_doc",
     "library_undo_batch",
     "library_migrate_v1",
     "library_metadata",
@@ -371,6 +375,11 @@ const BUILT: &[&str] = &[
     "library_export_state",
     "export_plan",
     "export_run",
+    "export_sample",
+    "export_presets",
+    "export_preset_use",
+    "export_preset_save",
+    "export_preset_remove",
     "workflow_paste_batch",
     "workflow_apply_preset_batch",
     "workflow_auto_batch",
@@ -397,6 +406,7 @@ const BUILT: &[&str] = &[
     "preview_explain_pair",
     "preview_pick_white",
     "preview_crop_frame",
+    "preview_level_lines",
     "preview_retouch_point",
     "preview_retouch_source",
     "preview_retouch_marks",
@@ -434,11 +444,13 @@ const BUILT: &[&str] = &[
     "card_free_plan",
     "card_free_apply",
     "card_trips_plan",
+    "card_photos",
     "card_import_trips",
     "library_trips",
     "library_trip_status",
     "backup_runs",
     "backup_check",
+    "backup_photos",
     "backup_restore_plan",
     "backup_restore_apply",
     "library_trip_rename",
@@ -472,6 +484,12 @@ const BUILT: &[&str] = &[
     "cloud_places",
     "edit_auto_light",
     "edit_auto_noise",
+    "edit_auto",
+    "edit_auto_take_back",
+    "edit_auto_replaces",
+    "edit_auto_batch",
+    "edit_quick_batch",
+    "edit_prefer_pair",
     "library_set_flags",
     "model_fetch",
     "model_remove",
@@ -494,6 +512,13 @@ const NATIVE_FIRST: &[&str] = &[
     "cloud_places",
     "edit_auto_light",
     "edit_auto_noise",
+    "edit_auto",
+    "edit_auto_take_back",
+    "edit_auto_replaces",
+    "edit_auto_batch",
+    "edit_quick_batch",
+    "preview_level_lines",
+    "edit_prefer_pair",
     "library_set_flags",
     "preview_focus_map",
     "subject_model_available",
@@ -532,6 +557,7 @@ fn s09_a1_registry_equals_built_list() {
         "backup_restore_apply",
         "library_trip_merge_apply",
         "photo_check",
+        "edit_auto_batch",
         "cloud_connect",
         "cloud_album",
         "library_copy_daily",
@@ -964,6 +990,8 @@ fn s09_a17_frame_header_render_hover_histogram() {
         dragging: false,
         uncropped: false,
         show_mask: None,
+        show_tones: None,
+        tones_before_curve: false,
     };
     let bytes = preview_render(&f.state, &*f.ev, req).unwrap();
     assert_eq!(bytes.len(), 32 + 6_828_800);
@@ -996,7 +1024,7 @@ fn s09_a17_frame_header_render_hover_histogram() {
         session,
         request_id: 3,
         doc_json: DOC_EMPTY.into(),
-        preset_id: preset,
+        preset_id: Some(preset),
         view: None,
     };
     let bytes = preview_hover(&f.state, &*f.ev, req).unwrap();
@@ -1547,6 +1575,8 @@ fn s09_a1_preview_render() {
         dragging: false,
         uncropped: false,
         show_mask: None,
+        show_tones: None,
+        tones_before_curve: false,
     };
     let bytes = preview_render(&f.state, &*f.ev, req).unwrap();
     let core = Engine::new(false);
@@ -1564,6 +1594,8 @@ fn s09_a1_preview_render() {
                 dragging: false,
                 uncropped: false,
                 show_mask: None,
+                show_tones: None,
+                tones_before_curve: false,
             },
         )
         .unwrap();
@@ -1586,14 +1618,14 @@ fn s09_a1_preview_hover() {
         session,
         request_id: 2,
         doc_json: DOC_EMPTY.into(),
-        preset_id: preset.clone(),
+        preset_id: Some(preset.clone()),
         view: None,
     };
     let bytes = preview_hover(&f.state, &*f.ev, req).unwrap();
     let core = Engine::new(false);
     let s2 = core.open_linear(synth(64, 48)).unwrap();
     let want = core
-        .hover_doc(s2, 2, &EditDoc::default(), &preset, None)
+        .hover_doc(s2, 2, &EditDoc::default(), Some(&preset), None)
         .unwrap();
     assert_eq!(bytes[32..], want.rgba[..]);
     assert_eq!(header(&bytes).kind, 1);
@@ -2003,6 +2035,7 @@ fn pending_targets(f: &Fx, n: u8) -> Vec<ItemKey> {
 
 fn paste_req(targets: Vec<ItemKey>) -> PasteBatchReq {
     PasteBatchReq {
+        source: None,
         doc_json: DOC_A.into(),
         groups: vec![rawflow_core::edit::Group::Light],
         targets,
@@ -2588,6 +2621,8 @@ fn s09_a49_mask_commands_and_the_frame_header() {
             dragging: false,
             uncropped: false,
             show_mask,
+            show_tones: None,
+            tones_before_curve: false,
         };
         preview_render(&f.state, &*f.ev, req).unwrap()
     };
@@ -3586,6 +3621,8 @@ fn s09_a13_a_third_job_waits_for_a_slot_while_quick_commands_answer() {
         dragging: false,
         uncropped: false,
         show_mask: None,
+        show_tones: None,
+        tones_before_curve: false,
     };
     assert!(preview_render(&f.state, &*f.ev, req).is_ok());
     assert_eq!(f.state.jobs.running(), 3);

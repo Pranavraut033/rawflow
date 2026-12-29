@@ -22,25 +22,24 @@ func s14_a36_accessibility_policy() {
     policy.settings.reduceMotion = false
     #expect(policy.animation(slide) == slide)
 
-    // Reduce transparency off: glass on the tool rail and the floating action bar only; on: both solid `surface`.
+    // Reduce transparency off: glass on the toasts only; on: solid `surface`.
     for region in ChromeRegion.allCases {
-        #expect((policy.backdrop(region) == .glass) == [.toolRail, .actionBar].contains(region), "\(region)")
+        #expect((policy.backdrop(region) == .glass) == (region == .toast), "\(region)")
     }
     #expect(policy.backdrop(.photoCanvas) == .solid(.photoSurround))
     policy.settings.reduceTransparency = true
-    #expect(policy.backdrop(.toolRail) == .solid(.surface))
-    #expect(policy.backdrop(.actionBar) == .solid(.surface))
+    #expect(policy.backdrop(.toast) == .solid(.surface))
     for region in ChromeRegion.allCases {
         #expect(policy.backdrop(region) != .glass, "\(region)")
     }
 
-    // Focus ring 2 pt in `text`; targets at least 24 × 24; focus order as S14 §2.13 item 4.
+    // Focus ring 2 pt in `text`; targets at least 24 × 24; focus order as on screen.
     #expect(UIPolicy.focusRingWidth == 2)
     #expect(UIPolicy.focusRingToken == .text)
     #expect(UIPolicy.minimumTarget == 24)
     #expect(
         UIPolicy.focusOrder == [
-            .topBar, .presets, .toolStrip, .versions, .photo, .actionBar, .rightPanel, .filmstrip, .helpLine,
+            .topBar, .presets, .photo, .rightPanel, .toolStrip, .filmstrip, .helpLine,
         ])
 
     // A commit, an undo and an error each post one announcement; an empty core message posts none.
@@ -55,7 +54,7 @@ func s14_a36_accessibility_policy() {
 @Test
 func s14_a36_focus_order_steps() {
     // The Edit view has no presets panel yet, and its top bar is the system toolbar.
-    let present: Set<FocusStop> = [.toolStrip, .photo, .actionBar, .rightPanel, .filmstrip, .helpLine]
+    let present: Set<FocusStop> = [.toolStrip, .photo, .rightPanel, .filmstrip, .helpLine]
     func walk(from start: FocusStop?, backward: Bool, fka: Bool) -> [FocusStop] {
         var seen: [FocusStop] = []
         var at = start
@@ -68,21 +67,21 @@ func s14_a36_focus_order_steps() {
         return seen
     }
 
-    // With Full Keyboard Access, Tab follows §2.13 item 4's order, wrapping round; ⇧Tab is the reverse.
+    // With Full Keyboard Access, Tab follows `focusOrder`, wrapping round; ⇧Tab is the reverse.
     #expect(walk(from: .toolStrip, backward: false, fka: true) == [
-        .photo, .actionBar, .rightPanel, .filmstrip, .helpLine, .toolStrip,
+        .filmstrip, .helpLine, .photo, .rightPanel, .toolStrip,
     ])
     #expect(walk(from: .toolStrip, backward: true, fka: true) == [
-        .helpLine, .filmstrip, .rightPanel, .actionBar, .photo, .toolStrip,
+        .rightPanel, .photo, .helpLine, .filmstrip, .toolStrip,
     ])
-    // Without it, native stops (here the action bar) cannot take focus and are skipped, in the same order.
-    #expect(walk(from: .toolStrip, backward: false, fka: false).prefix(5) == [
-        .photo, .rightPanel, .filmstrip, .helpLine, .toolStrip,
-    ])
-    #expect(UIPolicy.nextStop(from: .photo, backward: true, present: present, fullKeyboardAccess: false) == .toolStrip)
+    // Without it, native stops (the top bar) cannot take focus and are skipped, in the same order.
+    let barred = present.union([.topBar])
+    #expect(UIPolicy.nextStop(from: .helpLine, backward: false, present: barred, fullKeyboardAccess: true) == .topBar)
+    #expect(UIPolicy.nextStop(from: .helpLine, backward: false, present: barred, fullKeyboardAccess: false) == .photo)
+    #expect(UIPolicy.nextStop(from: .photo, backward: true, present: present, fullKeyboardAccess: false) == .helpLine)
     // Nothing focused yet: the first stop. One stop alone has nowhere to go.
-    #expect(UIPolicy.nextStop(from: nil, backward: false, present: present, fullKeyboardAccess: true) == .toolStrip)
-    #expect(UIPolicy.nextStop(from: nil, backward: false, present: present, fullKeyboardAccess: false) == .toolStrip)
+    #expect(UIPolicy.nextStop(from: nil, backward: false, present: present, fullKeyboardAccess: true) == .photo)
+    #expect(UIPolicy.nextStop(from: nil, backward: false, present: present, fullKeyboardAccess: false) == .photo)
     #expect(UIPolicy.nextStop(from: .photo, backward: false, present: [.photo], fullKeyboardAccess: true) == nil)
     // Absent stops (presets, top bar) are never chosen.
     for fka in [true, false] {

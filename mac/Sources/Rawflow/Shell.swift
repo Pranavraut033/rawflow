@@ -256,10 +256,11 @@ struct ShellView: View {
             try? await Task.sleep(for: .seconds(notice.alert ? 12 : 6))
             if !Task.isCancelled { app.notice = nil }
         }
+        .onChange(of: app.backingUpShown) { app.forgetBackingUp() }
         // The header is the window's own toolbar: Liquid Glass on macOS 26, the standard toolbar before.
         .navigationTitle("rawflow")
-        .navigationSubtitle(Text(verbatim: app.view == .edit ? app.edit.current?.name ?? "" : ""))
         .toolbar { toolbar }
+        .toolbar(removing: .title)
         .sheet(isPresented: $app.shortcuts) {
             ShortcutsSheet(items: app.router?.menuItems ?? [], view: app.view, tokens: tokens)
         }
@@ -268,38 +269,39 @@ struct ShellView: View {
     // MARK: Toolbar (Tauri `App.tsx` top bar)
 
     /// Native toolbar buttons, so the system gives them their hit area, spacing and glass: a kit button style in here
-    /// takes clicks only on its own 24 pt, not on the whole round button. Every button keeps its place in every view;
-    /// the open view's is lit.
+    /// takes clicks only on its own 24 pt, not on the whole round button. The open view's is lit.
     @ToolbarContentBuilder private var toolbar: some ToolbarContent {
         ToolbarItem(placement: .navigation) {
             Button("Back", systemImage: "chevron.left") { app.back() }
-                .help(app.nav.escGoesBack ? "Back (Esc)" : "Back")
+                .help(escGoesBack ? "Back (Esc)" : "Back")
                 .disabled(!app.nav.canGoBack)
-                .keyboardShortcut(app.nav.escGoesBack ? .cancelAction : nil)
+                .keyboardShortcut(escGoesBack ? .cancelAction : nil)
         }
-        // Centred, away from the window title.
-        ToolbarItem(placement: .principal) {
-            Picker("View", selection: Binding(get: { app.view }, set: { app.go($0) })) {
-                Text("Library").tag(AppView.library)
-                Text("Edit").tag(AppView.edit)
+        // At the left and in every view, so they never move. The window's title is not shown beside them.
+        PlainToolbarItem { ViewTabs(app: app, tokens: tokens) }
+        if app.view == .edit {
+            EditBar(app: app, model: app.edit, tokens: tokens)
+        } else {
+            ToolbarPush()
+            ToolbarItemGroup(placement: .primaryAction) {
+                // Settings shows a download on its Extras tab only; from the other tabs it stays in the tray.
+                let shown = app.view == .settings && app.settingsTab != .extras ? .library : app.view
+                ForEach(Navigation.tray(app.jobs, view: shown), id: \.progress.job) { row in
+                    JobChip(label: row.label, progress: row.progress, tokens: tokens) { app.cancel(row.progress.job) }
+                        .staggerIn(0, active: true)
+                }
+                // In Edit these are under More.
+                viewButton("Card", "sdcard", .card)
+                viewButton("Export", "square.and.arrow.up", .export)
+                if app.backingUpShown { viewButton("Backups", "externaldrive", .backups) }
+                viewButton("Presets", "camera.filters", .presets)
+                viewButton("Settings", "gearshape", .settings)
             }
-            .pickerStyle(.segmented)
-            .labelsHidden()
-            .fixedSize()
-        }
-        ToolbarItemGroup(placement: .primaryAction) {
-            ForEach(Navigation.tray(app.jobs, view: app.view), id: \.progress.job) { row in
-                JobChip(label: row.label, progress: row.progress, tokens: tokens) { app.cancel(row.progress.job) }
-                    .staggerIn(0, active: true)
-            }
-            // In the order of a trip's flow; Library and Edit are the switch in the middle.
-            viewButton("Card", "sdcard", .card)
-            viewButton("Export", "square.and.arrow.up", .export)
-            viewButton("Backups", "externaldrive", .backups)
-            viewButton("Presets", "camera.filters", .presets)
-            viewButton("Settings", "gearshape", .settings)
         }
     }
+
+    /// Not while Import holds a strip against the light: Esc puts that back.
+    private var escGoesBack: Bool { app.nav.escGoesBack && app.card.film?.lit == nil && !app.backUp.showsPhoto }
 
     private func viewButton(_ label: String, _ symbol: String, _ view: AppView) -> some View {
         // Back up has no button of its own; its results are under Backups.

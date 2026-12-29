@@ -5,7 +5,7 @@
 #[path = "common/temp.rs"]
 mod temp;
 
-use rawflow_core::backup::{self, BackupParts, BackupRun, Dest, Opts, Report, RunState};
+use rawflow_core::backup::{self, BackupParts, BackupRun, CopyState, Dest, Opts, Report, RunState};
 use rawflow_core::edit;
 use rawflow_core::library::{Flag, Library, Origin, PhotoInfo};
 use rawflow_core::trips::{self, BackupRequest, TripAlso, TripSel, TripStatus, TripStep};
@@ -815,4 +815,72 @@ fn s13_a12_a_restore_stopped_part_way_finishes_on_rerun() {
     assert_eq!(hashes(&to).len(), 1, "the file that was done stays");
     let rep = backup::restore_apply(&r.lib, &plan.id, &|_| {}, &NEVER).unwrap();
     assert_eq!((rep.already_there, rep.copied, rep.failed.len()), (1, 4, 0));
+}
+
+/// Auto that corrects is the person's own edit; an automatic look is not.
+#[test]
+fn s15_auto_on_request_counts_as_working_on_the_trip() {
+    let r = rig("s15-by-hand");
+    let auto = |i: usize, ev: &str, why| {
+        let mut doc = edit::implicit();
+        doc.set("exposure_ev", ev).unwrap();
+        r.lib.commit(&r.h[i], &doc, Origin::Auto, why).unwrap();
+    };
+    auto(0, "0.5", Some("a look"));
+    assert_ne!(r.step().0, TripStep::Export);
+    auto(0, "0.7", None);
+    assert_eq!(r.step().0, TripStep::Export);
+}
+
+#[test]
+fn s15_backup_photos_name_the_copy_that_is_missing_or_changed() {
+    let r = rig("s15-photos");
+    r.contrast(0, "20");
+    let run = r.back_up(ALL).runs[0];
+    let db = rusqlite::Connection::open(r.lib.dir().join("library.db")).unwrap();
+    let log = || -> String {
+        db.query_row("SELECT files FROM backup_runs", [], |r| r.get(0))
+            .unwrap()
+    };
+    let before = log();
+    assert!(
+        !before.contains("bad"),
+        "nothing new in a good backup's log"
+    );
+    let row = |n: &str| {
+        let all = backup::photos(&r.lib, run).unwrap();
+        assert_eq!(all.len(), 4, "three photos and the video");
+        all.into_iter().find(|p| p.name == n).unwrap()
+    };
+    let one = row("DSC1.ARW");
+    assert_eq!((one.photo.as_ref(), one.files), (Some(&r.h[0]), 3));
+    assert_eq!(one.state, CopyState::Matches);
+    r.check();
+    assert_eq!(log(), before, "a check that finds nothing changes no byte");
+
+    let at = r.root.join("backup").join(TRIP);
+    let jpg = std::fs::read(at.join("DSC1.JPG")).unwrap();
+    std::fs::remove_file(at.join("DSC1.JPG")).unwrap();
+    std::fs::write(at.join("DSC2.ARW"), b"raw-two-lonGer").unwrap();
+    r.check();
+    let one = row("DSC1.ARW");
+    assert_eq!(one.state, CopyState::Missing);
+    assert_eq!(one.bad.len(), 1);
+    assert_eq!(one.bad[0].path, format!("{TRIP}/DSC1.JPG"));
+    assert_eq!(row("DSC2.ARW").state, CopyState::Changed);
+    assert_eq!(row("DSC3.ARW").state, CopyState::Matches);
+    // a drive that is away leaves the last answer
+    std::fs::rename(r.root.join("backup"), r.root.join("away")).unwrap();
+    r.check();
+    assert_eq!(row("DSC2.ARW").state, CopyState::Changed);
+    std::fs::rename(r.root.join("away"), r.root.join("backup")).unwrap();
+    // and a copy that is good again loses its note
+    std::fs::write(at.join("DSC1.JPG"), jpg).unwrap();
+    r.check();
+    assert_eq!(row("DSC1.ARW").state, CopyState::Matches);
+
+    // a log from before the notes: damaged, but not known where; one note does not explain two
+    db.execute("UPDATE backup_runs SET files = ?1, damaged = 2", [before])
+        .unwrap();
+    assert_eq!(row("DSC3.ARW").state, CopyState::Unknown);
 }

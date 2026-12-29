@@ -275,3 +275,40 @@ Done means: each phase built, its checks passed in this worktree's own build fol
   - 2026-12-26 12:50: closed. The panel lane (`bfb1cad`) and the pixel lane (`06e51ee`) are checked and committed.
 - The pixel branch is merged into `feat/pro-tools` before the owner has seen the before/after sheets — it holds up masks and the other tools, and `main` stays untouched until the owner has judged them (reversible: yes, before the merge into `main`)
 - Phase 5 runs beside Phase 4 in a third worktree (`feat/pro-tools-whole`, build folder `target-whole`) and is merged after the masks — the owner asked to save time (reversible: yes)
+
+## 2026-12-28 — Build S15 in the Mac app, step 1: Tidy Edit
+
+Goal: spec S15 section 6, step 1, in the native Mac app, polished beyond the sketch. The owner's brief stops after this step for a look, so steps 2 to 6 wait for the answer.
+Done means: one place for tools (right edge, with names), Library and Edit as tabs, new control rows, a version menu, no trip bar in Edit, press for Before;
+Swift build and tests pass, seen working in the running app on test data, docs and devlog current, committed on the branch, not pushed.
+Everything below is Claude's pick, not the owner's.
+
+- Stop after step 1 although autopilot says keep going — the brief sets that stop, and the look is the owner's to judge (reversible: yes)
+- Edit's controls go in the window's own toolbar, not a second bar — one bar as in the sketch, and more height for the photo (reversible: yes)
+- Card, Backups, Presets and Settings sit in one "More" menu while Edit is open — with Undo, Before, Zoom and Export the bar has no room at 1100 pt (reversible: yes)
+- Close-ups and Focus peek go in the Zoom menu, Before/after split beside Before — S15 calls them view controls (reversible: yes)
+- Before switched on by its button ends at the next edit — otherwise a slider seems to do nothing (reversible: yes)
+- Batch progress and results move from the photo to the line over the filmstrip — nothing lies on the photo (reversible: yes)
+- Fine-tune is the tool Edit opens with, and keys 1 to 7 follow the column — it is first in S15's order (reversible: yes)
+- The film-strip look (S15 §5.2a) waits for step 4 — one kit piece for Edit, Library and Back up together (reversible: yes)
+- 2026-12-28, owner, typed: "don't stop at 1 and keep going and don't spend too much time testing", "just do build and type checking to make sure nothing breaks". So steps 2 to 6 follow without a stop, and each step is gated on fmt, clippy, the Swift build and the generated types; only new logic and stored formats get a small test, run once (reversible: yes)
+- "First trip" is the spec's file name only and never appears in the app (relayed from the design session, quoting the owner) (reversible: yes)
+- 2026-12-28: The owner allowed Opus workers and asked for `/delegate`. Pages and engine work are built in parallel by Opus and Sonnet workers. (reversible: yes)
+- A hook forbids writing into other worktrees from this session. Two page workers were refused and reported it. The two engine lanes had already written to `s15-core-a` and `s15-core-b` through the shell, so I stopped them, kept their work as patches, and restarted every worker in its own isolated worktree. (reversible: yes)
+- The curve's five parts stand at 10, 30, 50, 70 and 90 % with their names under the graph; a waiting point becomes real only when it is moved. (reversible: yes)
+- Details shows exposure and icon rows first, then the description, close-ups and a closed "All details". (reversible: yes)
+- Step 1 was committed before its tests were updated, so that the page workers could start from it. (reversible: yes)
+- Auto level and Upright are left out: the detector acted on 37 % of 376 turned photos, and the bar was 40 % (`docs/spikes.md`). Draw a line and Guided ship. (reversible: yes)
+- The smart lasso is left out: 8 of 14 fresh clear objects were usable, and the bar was 8 of 10. The plain lasso is a new stored mask shape nobody asked for alone, so it is not merged; it waits as commit `dfde563`. (reversible: yes)
+- "Show backing up and clearing the card" (off by default) hides Backups, Back up and Clear the card from every page and menu. The commands and their checks do not change. (reversible: yes)
+- One review of the whole change, in four slices with a second reader: 22 findings, 21 fixed. Not changed: exports keep the location by default, because that is the owner's open question. (reversible: yes)
+- "The step without backing up" comes from the core (`next_without_backup`), not from Swift, to keep logic out of Swift. (reversible: yes)
+- Import copies a photo again when another trip has it only on paper (its copy is gone), instead of calling it safe. (reversible: yes)
+- Auto's badge measures a photo only while it is open in Edit; in Library it may also show for a value Auto would leave as it is, because measuring needs a full decode. (reversible: yes)
+- Import shows the film first and pins the destination and the Import button to the bottom; the page is titled "Import" in that step. (reversible: yes)
+- A photo whose copy is gone counts as new in the plan too, so a trip on an unplugged drive is offered again rather than called safe. (reversible: yes)
+- "Your edits are here" shows only when the library has no folders yet, or when something could not be brought in. (reversible: yes)
+- The File menu is a `CommandMenu`, so it stands after View; macOS gives an app with a single window no File menu of its own. (reversible: yes)
+- Nikon High Efficiency RAW files are said to be unsupported, not damaged. (reversible: yes)
+- **Owner, typed 2026-12-28:** exports leave the location out by default ("Leave it out").
+- A library whose settings nobody ever changed follows the new default when it opens; saved export choices stay, because "keep" may have been chosen there. (reversible: yes)

@@ -22,7 +22,7 @@ const DEFAULTS: Form = {
   resize: "Original",
   enlarge: "None",
   name: "{name}",
-  metadata: "all",
+  metadata: "no_gps",
   scope: "pending",
   jobs: 2,
   every_version: false,

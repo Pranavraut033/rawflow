@@ -4,18 +4,19 @@
 //! transaction of a batch is `Library::commit_batch`.
 #![deny(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 
-use crate::auto::{self, Catalog, Models, Rules};
-use crate::edit::{copy_group, EditDoc, EditError, Group};
+use crate::auto::{self, AutoScope, Catalog, Models, Rules};
+use crate::edit::{copy_group, quick_edit, EditDoc, EditError, Group, QuickEdit};
 use crate::library::{
-    BatchItem, BatchReport, Hash, ItemKey, Library, Origin, Planned, Progress, StateDoc,
+    BatchItem, BatchReport, Hash, ItemKey, Library, Origin, PhotoState, Planned, Progress, StateDoc,
 };
+use crate::preview::Engine;
 use crate::render::RenderError;
 use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 /// S05 §2.10: the most photos one batch takes.
-const MAX_TARGETS: usize = 5000;
+pub const MAX_TARGETS: usize = 5000;
 
 /// `target` with every field of each group in `groups` taken from `source` (S05 §2.8): an absent
 /// source field makes the target field absent; other groups are untouched. No groups: `target`.
@@ -205,19 +206,25 @@ fn commit_resolved(
     Ok(rep)
 }
 
-/// Paste `groups` of `source` onto every target (S05 §2.9), origin `paste`.
+/// Paste `groups` of `source` onto every target (S05 §2.9), origin `paste`. `from` is the photo `source` was copied
+/// from: History names it.
 pub fn paste_batch(
     lib: &Library,
     source: &EditDoc,
+    from: Option<&str>,
     groups: &[Group],
     targets: &[ItemKey],
     progress: &dyn Fn(Progress),
     cancel: &AtomicBool,
 ) -> Result<BatchReport, EditError> {
     check_targets(targets)?;
+    // A photo the library no longer knows only costs the name.
+    let from = from
+        .and_then(|h| lib.state(h).ok())
+        .and_then(|s| Some(s.paths.first()?.file_stem()?.to_string_lossy().into_owned()));
     let plan = |cur: &EditDoc| Planned {
         doc: paste(cur, source, groups),
-        reason: None,
+        reason: from.clone(),
         expect_cursor: None,
     };
     if let [only] = targets {
@@ -342,6 +349,75 @@ pub fn auto_batch(
 ) -> Result<BatchReport, EditError> {
     check_targets(targets)?;
     let (catalog, rules, mut models) = load_auto()?;
+    measured_batch(lib, targets, progress, cancel, |hash, st, cursor| {
+        let c = auto::compute(st, cursor, &catalog, &rules, &mut models).map_err(|e| e.code())?;
+        Ok(BatchItem {
+            hash: hash.clone(),
+            doc: c.doc,
+            reason: Some(c.decided.reason),
+            expect_cursor: c.expect_cursor,
+        })
+    })
+}
+
+/// Auto for `scope` on every target (S15 §4), each measured on its own: `auto::fix` for many, in one transaction and one
+/// undo (`Library::undo_batch`). Skips, progress and cancel as `auto_batch`; a cancel writes nothing.
+pub fn auto_fix_batch(
+    lib: &Library,
+    scope: AutoScope,
+    targets: &[ItemKey],
+    progress: &dyn Fn(Progress),
+    cancel: &AtomicBool,
+) -> Result<BatchReport, EditError> {
+    check_targets(targets)?;
+    let engine = Engine::background();
+    measured_batch(lib, targets, progress, cancel, |hash, _, _| {
+        auto::fix_item(lib, &engine, hash, scope).map_err(|e| e.code())
+    })
+}
+
+/// The quick sliders on every target (S15 §2 L3), origin `edit`, one undo for all. `replaces` is the `changed` list of the
+/// report before it in the same drag: that batch is taken back first, so `q` always counts from the values at the start
+/// of the drag and one step is left. An angle is set on one photo only.
+pub fn quick_batch(
+    lib: &Library,
+    q: &QuickEdit,
+    targets: &[ItemKey],
+    replaces: &[(Hash, u64)],
+) -> Result<BatchReport, EditError> {
+    check_targets(targets)?;
+    q.check()?;
+    if q.straighten.is_some() && targets.len() > 1 {
+        return Err(EditError::Arg {
+            name: "straighten".to_string(),
+            why: "an angle belongs to one photo".to_string(),
+        });
+    }
+    let (hashes, skipped) = resolve_keys(lib, targets, &|_| {}, &AtomicBool::new(false))?;
+    if hashes.is_empty() {
+        return Ok(BatchReport {
+            skipped,
+            ..Default::default()
+        });
+    }
+    let mut rep = lib.replace_batch_with(replaces, &hashes, Origin::Edit, |cur| Planned {
+        // Cannot fail: `q` was checked and `cur` is a document the library accepted.
+        doc: quick_edit(cur, q).unwrap_or_else(|_| cur.clone()),
+        reason: None,
+        expect_cursor: None,
+    })?;
+    rep.skipped.splice(0..0, skipped);
+    Ok(rep)
+}
+
+/// One document per target from `compute` (its error is the code of a skip), then one `commit_batch` with origin `auto`.
+fn measured_batch(
+    lib: &Library,
+    targets: &[ItemKey],
+    progress: &dyn Fn(Progress),
+    cancel: &AtomicBool,
+    mut compute: impl FnMut(&Hash, &PhotoState, Option<u64>) -> Result<BatchItem, &'static str>,
+) -> Result<BatchReport, EditError> {
     let keys = distinct(targets);
     let pending = pending_count(&keys);
     // One total for the whole run: every pending key, then every distinct key as a photo.
@@ -358,14 +434,9 @@ pub fn auto_batch(
         match lib.state_and_cursor(hash) {
             Ok((st, cursor)) => {
                 current = st.paths.first().cloned();
-                match auto::compute(&st, cursor, &catalog, &rules, &mut models) {
-                    Ok(c) => items.push(BatchItem {
-                        hash: hash.clone(),
-                        doc: c.doc,
-                        reason: Some(c.decided.reason),
-                        expect_cursor: c.expect_cursor,
-                    }),
-                    Err(e) => skipped.push((ItemKey::Hash(hash.clone()), e.code().to_string())),
+                match compute(hash, &st, cursor) {
+                    Ok(item) => items.push(item),
+                    Err(code) => skipped.push((ItemKey::Hash(hash.clone()), code.to_string())),
                 }
             }
             Err(e @ EditError::PhotoUnknown { .. }) => {

@@ -6,13 +6,15 @@ use super::{
     dest_key, is_source, join, pick_method, rclone, tempfile_in_data, verify, Dest, Error, Method,
     IS_SOURCE,
 };
+use crate::card::lsf;
 use crate::edit::EditError;
 use crate::failpoint;
 use crate::index::Index;
 use crate::library::{now, EditBackup, FolderId, Library, Progress, Put};
 use crate::shoot::{self, copy_verified, hash_file};
 use serde::{Deserialize, Serialize};
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::hash_map::Entry;
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::path::{Component, Path, PathBuf};
 use std::process::Command;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -114,6 +116,50 @@ pub(crate) struct RunFile {
     pub photo: Option<String>,
     /// The file on this computer it was copied from.
     pub src: Option<PathBuf>,
+    /// What the last check found wrong with the copy; absent: nothing.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bad: Option<CopyState>,
+}
+
+/// A copy in a backup, as the backup or the last check that could read it left it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "snake_case")]
+pub enum CopyState {
+    /// It had the hash of the original.
+    Matches,
+    /// The backup is damaged, but the check that found it did not note which files or how: check it again.
+    Unknown,
+    /// It is there and is not the same any more, or cannot be read.
+    Changed,
+    Missing,
+}
+
+/// A photo in a backup with its copies: RAW, camera JPEG, edit and exports, as far as the backup holds them.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+pub struct BackupPhoto {
+    /// The photo; null for a video, which has a row of its own.
+    pub photo: Option<String>,
+    /// The file name of its first copy (the RAW, when the backup holds it).
+    pub name: String,
+    /// The worst state of its copies.
+    pub state: CopyState,
+    /// How many copies it has in the backup.
+    pub files: u64,
+    /// The copies that are not `Matches`.
+    pub bad: Vec<BadCopy>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+pub struct BadCopy {
+    /// Its path in the backup, from the trip's folder on.
+    pub path: String,
+    pub state: CopyState,
 }
 
 impl RunFile {
@@ -339,6 +385,44 @@ pub fn runs(lib: &Library) -> Result<Vec<BackupRun>, Error> {
     Ok(runs.into_iter().map(BackupRun::with_connected).collect())
 }
 
+/// The photos of the backup `run` with the state of their copies, in the order they were backed up. Reads the run log
+/// only: what `check` found last, or the backup itself, which verified each copy (`BackupRun::verified_at` says when).
+pub fn photos(lib: &Library, run: i64) -> Result<Vec<BackupPhoto>, Error> {
+    let (run, files) = lib.run(run)?;
+    // The notes do not explain the count: a rawflow that kept only the count checked it.
+    let with_note = files.iter().filter(|f| f.bad.is_some()).count() as u64;
+    let unnoted = run.state == RunState::Damaged && with_note < run.damaged;
+    let mut out: Vec<BackupPhoto> = Vec::new();
+    let mut rows: HashMap<String, usize> = HashMap::new();
+    for f in files {
+        let fallback = match unnoted {
+            true => CopyState::Unknown,
+            false => CopyState::Matches,
+        };
+        let state = f.bad.unwrap_or(fallback);
+        let i = *rows
+            .entry(f.photo.clone().unwrap_or_else(|| f.rel.clone()))
+            .or_insert(out.len());
+        if i == out.len() {
+            out.push(BackupPhoto {
+                photo: f.photo.clone(),
+                name: f.name().to_string(),
+                state,
+                files: 0,
+                bad: Vec::new(),
+            });
+        }
+        if let Some(row) = out.get_mut(i) {
+            row.files += 1;
+            row.state = row.state.max(state);
+            if state != CopyState::Matches {
+                row.bad.push(BadCopy { path: f.rel, state });
+            }
+        }
+    }
+    Ok(out)
+}
+
 /// Whether the destination answers now. A remote without the folder still answers.
 fn reachable(dest: &Dest) -> bool {
     match dest {
@@ -386,8 +470,8 @@ pub fn check(
         });
     };
     let mut answers: HashMap<String, bool> = HashMap::new();
-    // Runs of one trip share most files: each copy is read once. (destination, path, hash) → it is fine.
-    let mut read: HashMap<(String, String, String), bool> = HashMap::new();
+    // Runs of one trip share most files: each copy is read once. (destination, path, hash) → what is wrong with it.
+    let mut read: HashMap<(String, String, String), Option<CopyState>> = HashMap::new();
     let all = lib.runs_with_files()?;
     let mut checked = HashSet::new();
     for (run, files) in &work {
@@ -421,10 +505,21 @@ pub fn check(
                 away = true;
                 continue;
             }
-            read.extend(new.iter().map(|f| (at(f), false)));
-            read.extend(ok.iter().map(|f| (at(f), true)));
+            let ok: HashSet<_> = ok.into_iter().map(at).collect();
+            let bad: Vec<&RunFile> = new
+                .iter()
+                .filter(|f| !ok.contains(&at(f)))
+                .copied()
+                .collect();
+            read.extend(ok.into_iter().map(|k| (k, None)));
+            // only a label: a listing that fails must not keep the damage itself from being recorded
+            let why =
+                whats_wrong(dest, &bad).unwrap_or_else(|_| vec![CopyState::Unknown; bad.len()]);
+            for (f, why) in bad.iter().zip(why) {
+                read.insert(at(f), Some(why));
+            }
             for f in files {
-                if read.get(&at(f)) != Some(&true) {
+                if read.get(&at(f)) != Some(&None) {
                     damaged += 1;
                     if matches!(f.part, Part::Raws | Part::Videos) {
                         unverify(&run.trip, dest, f)?;
@@ -445,23 +540,69 @@ pub fn check(
             _ => RunState::Incomplete,
         };
         let at = matches!(state, RunState::Verified | RunState::Incomplete).then(now);
-        lib.set_run_state(run.id, state, damaged, at.as_deref())?;
+        lib.set_run_state(
+            run.id,
+            state,
+            damaged,
+            at.as_deref(),
+            noted(run, files, &read),
+        )?;
         if damaged == 0 {
             continue;
         }
         for (other, files) in all.iter().filter(|(r, _)| !checked.contains(&r.id)) {
             let bad = |f: &&RunFile| {
                 let key = other.copy_key(f);
-                key.is_some_and(|k| read.get(&k) == Some(&false))
+                key.is_some_and(|k| matches!(read.get(&k), Some(Some(_))))
             };
             let n = files.iter().filter(bad).count() as u64;
             if n > 0 {
                 let n = n.max(other.damaged);
-                lib.set_run_state(other.id, RunState::Damaged, n, None)?;
+                let files = noted(other, files, &read);
+                lib.set_run_state(other.id, RunState::Damaged, n, None, files)?;
             }
         }
     }
     report()
+}
+
+/// The files of `run` with what a check read of them; a copy it did not read keeps its earlier note.
+fn noted(
+    run: &BackupRun,
+    files: &[RunFile],
+    read: &HashMap<(String, String, String), Option<CopyState>>,
+) -> Vec<RunFile> {
+    let now = |f: &RunFile| read.get(&run.copy_key(f)?).copied();
+    files
+        .iter()
+        .map(|f| RunFile {
+            bad: now(f).unwrap_or(f.bad),
+            ..f.clone()
+        })
+        .collect()
+}
+
+/// Of copies at `dest` that did not verify, which are gone and which are not the same.
+fn whats_wrong(dest: &Dest, files: &[&RunFile]) -> Result<Vec<CopyState>, Error> {
+    let mut folders: HashMap<&str, BTreeSet<String>> = HashMap::new();
+    let mut out = Vec::new();
+    for f in files {
+        let there = match dest {
+            Dest::Local(d) => std::fs::symlink_metadata(d.join(&f.rel)).is_ok(),
+            Dest::Remote(r) => {
+                let names = match folders.entry(f.folder()) {
+                    Entry::Occupied(e) => e.into_mut(),
+                    Entry::Vacant(e) => e.insert(lsf(&join(r, f.folder()), false)?),
+                };
+                names.contains(f.name())
+            }
+        };
+        out.push(match there {
+            true => CopyState::Changed,
+            false => CopyState::Missing,
+        });
+    }
+    Ok(out)
 }
 
 /// The index row of a damaged copy goes back to unverified.

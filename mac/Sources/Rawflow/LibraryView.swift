@@ -20,17 +20,15 @@ import enum RawflowProtocol.Smart
 import enum RawflowProtocol.Sort
 import SwiftUI
 
-/// The side columns' widths and a tile's first width, shared with the skeleton.
+/// The side columns' widths, shared with the skeleton.
 private enum Column {
     static let sidebar: CGFloat = 220
     static let panel: CGFloat = 260
-    static let tile: CGFloat = 160
 }
 
 struct LibraryView: View {
     @Bindable var app: AppModel
     let tokens: Tokens
-    @State private var size = Column.tile
     @State private var dropping = false
     @Environment(\.uiPolicy) private var policy
 
@@ -53,14 +51,14 @@ struct LibraryView: View {
                                 .background(tokens(.surface))
                             Divider().overlay(Rectangle().fill(tokens(.line)))
                         }
-                        FilterBar(app: app, tokens: tokens, size: $size)
+                        FilterBar(app: app, tokens: tokens)
                         Divider().overlay(Rectangle().fill(tokens(.line)))
                         ZStack {
-                            if app.items.isEmpty { empty } else { PhotoGrid(app: app, tokens: tokens, size: size) }
+                            if app.items.isEmpty { empty } else { PhotoGrid(app: app, tokens: tokens) }
                         }
                         // Only an empty grid waits; with photos on screen the old ones stay until the new arrive.
                         .loading(waiting, label: "Looking for photos…") {
-                            SkeletonGrid(tokens: tokens, size: size)
+                            SkeletonGrid(tokens: tokens, size: app.thumbSize.points)
                         }
                         .overlay(alignment: .top) { readError }
                     }
@@ -144,7 +142,7 @@ struct LibrarySkeleton: View {
                 .frame(maxHeight: .infinity, alignment: .top)
                 .frame(width: Column.sidebar)
                 .background(tokens(.surface))
-            SkeletonGrid(tokens: tokens, size: Column.tile).padding(.top, FilterBar.height)
+            SkeletonGrid(tokens: tokens, size: ThumbSize().points).padding(.top, FilterBar.height)
             VStack(spacing: Scale.Space.l) { ForEach(0..<3, id: \.self) { _ in SkeletonCard(tokens: tokens) } }
                 .padding(Scale.Space.m)
                 .frame(maxHeight: .infinity, alignment: .top)
@@ -154,13 +152,24 @@ struct LibrarySkeleton: View {
     }
 }
 
-/// The grid's columns, for the photos and their skeleton.
-private func gridColumns(_ width: CGFloat, size: CGFloat) -> Int {
-    max(1, Int((width - 2 * Scale.Space.s + Scale.Space.xs) / (size + Scale.Space.xs)))
+/// The grid's measures, for the photos and their skeleton.
+private func stripGrid(_ width: CGFloat, size: CGFloat) -> StripGrid {
+    StripGrid(width: width, photo: size, film: Film.frame(.zero), gap: Film.rowGap, inset: Scale.Space.s)
 }
 
-private func gridItems(_ count: Int) -> [GridItem] {
-    Array(repeating: GridItem(.flexible(), spacing: Scale.Space.xs), count: count)
+/// Frames that touch in a row, and rows a little apart.
+private struct StripRows<Content: View>: View {
+    let grid: StripGrid
+    @ViewBuilder let content: Content
+
+    var body: some View {
+        LazyVGrid(
+            columns: Array(repeating: GridItem(.fixed(grid.cell.width), spacing: 0), count: grid.columns),
+            alignment: .leading, spacing: grid.gap
+        ) { content }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(grid.inset)
+    }
 }
 
 private struct SkeletonGrid: View {
@@ -169,14 +178,16 @@ private struct SkeletonGrid: View {
 
     var body: some View {
         GeometryReader { geo in
-            let cols = gridColumns(geo.size.width, size: size)
-            let rows = Int(geo.size.height / (size * 2 / 3 + Scale.Space.xl)) + 1
-            LazyVGrid(columns: gridItems(cols), spacing: Scale.Space.xs) {
-                ForEach(0..<max(1, cols * rows), id: \.self) { _ in
-                    SkeletonTile(tokens: tokens).padding(Scale.Space.xs)
+            let grid = stripGrid(geo.size.width, size: size)
+            let rows = Int(geo.size.height / (grid.cell.height + grid.gap)) + 1
+            StripRows(grid: grid) {
+                ForEach(0..<grid.columns * rows, id: \.self) { _ in
+                    FilmFrame(tokens: tokens) {
+                        Rectangle().fill(tokens(.photoSurround)).aspectRatio(3 / 2, contentMode: .fit)
+                            .overlay { Skeleton(tokens: tokens, cornerRadius: .zero) }
+                    }
                 }
             }
-            .padding(Scale.Space.s)
         }
         .clipped()
     }
@@ -194,7 +205,7 @@ struct WelcomeView: View {
             HStack(spacing: Scale.Space.m) {
                 WelcomeCard(
                     tokens: tokens, symbol: "sdcard", title: "From an SD card",
-                    line: "Import, cull, edit, export, back\u{00A0}up, free card"
+                    line: "Import, cull, edit, export" + (app.backingUpShown ? ", back\u{00A0}up, free card" : "")
                 ) { app.go(.card) }
                 WelcomeCard(
                     tokens: tokens, symbol: "folder.badge.plus", title: "From a folder",
@@ -348,7 +359,7 @@ private struct FolderRow: View {
     @State private var stage = LoadPhase.Stage.hidden
 
     private var name: String { trip?.name ?? URL(fileURLWithPath: folder.path).lastPathComponent }
-    private var chips: [TripChip] { trip?.status?.chips ?? [] }
+    private var chips: [TripChip] { trip?.status.map { app.seen($0).chips(backingUp: app.backingUpShown) } ?? [] }
     private var scanning: Bool { app.scanning.contains(folder.id) }
 
     var body: some View {
@@ -566,7 +577,6 @@ struct FilterBar: View {
     static let height: CGFloat = 40
     @Bindable var app: AppModel
     let tokens: Tokens
-    @Binding var size: CGFloat
 
     var body: some View {
         let o = app.options
@@ -611,12 +621,16 @@ struct FilterBar: View {
             .help(o.descending ? "Descending. Click for ascending." : "Ascending. Click for descending.")
             HStack(spacing: Scale.Space.xs) {
                 Image(systemName: "photo").font(.scale(.caption)).accessibilityHidden(true)
-                Slider(value: $size, in: 96...320, step: 8) { Text("Size") }.labelsHidden().controlSize(.small)
-                    .frame(minWidth: 50, maxWidth: 100).accessibilityLabel("Thumbnail size")
+                Slider(
+                    value: Binding(get: { app.thumbSize.points }, set: { app.thumbSize.set($0, glides: true) }),
+                    in: ThumbSize.range, step: ThumbSize.step
+                ) { Text("Size") }
+                .labelsHidden().controlSize(.small)
+                .frame(minWidth: 50, maxWidth: 100).accessibilityLabel("Thumbnail size")
                 Image(systemName: "photo").font(.scale(.heading)).accessibilityHidden(true)
             }
             .foregroundStyle(tokens(.muted))
-            .help("Thumbnail size")
+            .help("Thumbnail size (⌘+ and ⌘−, or pinch the photos)")
         }
         .padding(.horizontal, Scale.Space.s)
         .frame(height: Self.height)
@@ -633,36 +647,70 @@ struct FilterBar: View {
 // MARK: The grid (Tauri `library/Grid.tsx`)
 
 struct PhotoGrid: View {
+    /// Where the grid stands. Not observed: it changes with every step of a scroll, and nothing is drawn from it.
+    private final class Place {
+        var scrolled: CGFloat = 0
+        /// The pinch under way: where it began, the size then, and the photo under the fingers.
+        var pinch: (start: CGPoint, size: CGFloat, hold: StripGrid.Hold?)?
+    }
+
     @Bindable var app: AppModel
     let tokens: Tokens
-    let size: CGFloat
+    @State private var place = Place()
     @FocusState private var focused: Bool
 
     var body: some View {
+        let size = app.thumbSize.points
         GeometryReader { geo in
-            let cols = gridColumns(geo.size.width, size: size)
+            let grid = stripGrid(geo.size.width, size: size)
             // The first screen's tiles come in one after another, once.
             let first = app.gridSeen ? [:] : Dictionary(
                 app.items.prefix(100).enumerated().map { ($1.itemId, $0) }, uniquingKeysWith: { a, _ in a })
             ScrollViewReader { scroller in
                 ScrollView {
-                    LazyVGrid(columns: gridItems(cols), spacing: Scale.Space.xs) {
-                        ForEach(app.items) { item in
-                            PhotoTile(app: app, tokens: tokens, item: item, focused: focused) { click(item) }
+                    StripRows(grid: grid) {
+                        ForEach(Array(app.items.enumerated()), id: \.element.id) { i, item in
+                            PhotoTile(app: app, tokens: tokens, item: item, number: i + 1, focused: focused) { click(item) }
                                 .staggerIn(first[item.itemId] ?? 0, active: !app.gridSeen)
                                 .id(item.itemId)
                         }
                     }
-                    .padding(Scale.Space.s)
-                    // Tiles glide for the size slider and for a clicked filter, folder or sort. Not for keys, new
+                    // Tiles glide for the size slider and for a clicked filter, folder or sort. Not for keys, a pinch, new
                     // photos being read or a resized window.
-                    .motion(.move, value: size)
+                    .slides(app.thumbSize.glides, value: size)
                     .motion(.move, value: app.gridMoves)
                 }
                 .focusable()
                 .focused($focused)
                 .focusEffectDisabled()  // ponytail: no region ring until the accessibility pass
-                .onKeyPress { key($0, cols: cols) }
+                .onKeyPress { key($0, cols: grid.columns) }
+                .onScrollGeometryChange(for: CGFloat.self) { $0.visibleRect.minY } action: { place.scrolled = $1 }
+                .simultaneousGesture(
+                    MagnifyGesture()
+                        .onChanged { pinch in
+                            if place.pinch?.start != pinch.startLocation {
+                                place.pinch = (
+                                    pinch.startLocation, size,
+                                    grid.hold(at: pinch.startLocation, scrolled: place.scrolled, count: app.items.count)
+                                )
+                            }
+                            if let from = place.pinch?.size { app.thumbSize.set(from * pinch.magnification, glides: false) }
+                        }
+                        .onEnded { _ in place.pinch = nil }
+                )
+                // The photo under the fingers stays there; for a key, the one in the middle.
+                .onChange(of: size) { old, _ in
+                    let before = stripGrid(geo.size.width, size: old)
+                    guard !app.thumbSize.glides, before.columns != grid.columns,
+                        let hold = place.pinch?.hold
+                            ?? before.hold(
+                                at: CGPoint(x: geo.size.width / 2, y: geo.size.height / 2), scrolled: place.scrolled,
+                                count: app.items.count),
+                        app.items.indices.contains(hold.index)
+                    else { return }
+                    scroller.scrollTo(
+                        app.items[hold.index].itemId, anchor: UnitPoint(x: 0, y: grid.anchor(hold, height: geo.size.height)))
+                }
                 .task(id: app.items) { await app.loadNoteMarks() }
                 .onChange(of: app.selection.cursor) { _, id in
                     if let id { scroller.scrollTo(id) }
@@ -713,6 +761,8 @@ private struct PhotoTile: View {
     @Bindable var app: AppModel
     let tokens: Tokens
     let item: Item
+    /// Its place in the list, from 1.
+    let number: Int
     /// The grid has the keyboard; without it the focused photo's ring goes quiet.
     let focused: Bool
     let click: () -> Void
@@ -760,23 +810,21 @@ private struct PhotoTile: View {
         let failed = app.failedThumbs.contains(item.key)
         let image = app.thumbs[item.key] ?? app.lastThumbs[item.key]
         Button(action: press) {
-            VStack(alignment: .leading, spacing: Scale.Space.xs) {
-                FadeImage(image: image, failed: failed, cornerRadius: Scale.Radius.medium, tokens: tokens)
+            FilmFrame(
+                number: "\(number)  \(item.name)", chosen: selected && (cursor || app.selection.keys.count == 1),
+                alsoChosen: selected, tokens: tokens
+            ) {
+                FadeImage(image: image, failed: failed, cornerRadius: .zero, tokens: tokens)
                     .opacity(item.flag == .reject ? 0.45 : 1)
                     .overlay { marks(selected: selected) }
                     .overlay {
-                        RoundedRectangle(cornerRadius: Scale.Radius.medium).strokeBorder(
-                            selected ? tokens(.accent) : cursor ? tokens(focused ? .text : .muted) : .clear,
-                            lineWidth: 2)
+                        if cursor && !selected {
+                            Rectangle().strokeBorder(tokens(focused ? .text : .muted), lineWidth: 2)
+                        }
                     }
-                Text(verbatim: item.name).font(.scale(.caption)).lineLimit(1).truncationMode(.middle)
-                    .foregroundStyle(tokens(selected ? .text : .muted))
             }
-            .padding(Scale.Space.xs)
-            .background(
-                tokens(.accent).opacity(selected ? 0.18 : 0), in: .rect(cornerRadius: Scale.Radius.medium))
         }
-        .kitButton(.tile, tokens)
+        .kitButton(.frame, tokens)
         .focusable(false)  // the grid takes the keyboard as a whole
         .accessibilityLabel(
             Text(verbatim: ([item.name] + (selected ? ["selected"] : []) + (cull + pipeline).map(\.words)).joined(separator: ", ")))
@@ -788,8 +836,8 @@ private struct PhotoTile: View {
                     .kitButton(.icon(), tokens)
                     .background(tokens(.surface), in: .rect(cornerRadius: Scale.Radius.medium))
                     .help("Read the thumbnail again")
-                    .padding(.trailing, Scale.Space.s)
-                    .padding(.bottom, Scale.Space.xl)
+                    .padding(.trailing, Film.edge + Scale.Space.xs)
+                    .padding(.bottom, Film.below + Scale.Space.xs)
             }
         }
         .contextMenu {
@@ -933,18 +981,11 @@ struct SelectionPanel: View {
                 .disabled(none)
                 Divider()
                 VStack(alignment: .leading, spacing: Scale.Space.s) {
-                    SectionLabel("Apply to the selection", tokens)
-                    Menu {
-                        ForEach(app.presets) { p in Button(p.name) { app.applyPreset(p.id) } }
-                    } label: {
-                        wide("Apply preset")
-                    }
-                    .menuStyle(.button).menuIndicator(.hidden).kitButton(.secondary, tokens)
-                    .disabled(none || app.presets.isEmpty || app.batchRunning)
-                    HStack(spacing: Scale.Space.s) {
+                    QuickEditControls(app: app, keys: targets.map(\.key), tokens: tokens)
+                    Group {
                         Button { app.paste() } label: { wide("Paste edits…") }
                             .kitButton(.secondary, tokens, busy: app.pasteOpening)
-                        Button { app.autoLook() } label: { wide("Auto look") }.kitButton(.secondary, tokens)
+                        Button { app.autoLook() } label: { wide(n > 1 ? "Suggest looks" : "Suggest a look") }.kitButton(.secondary, tokens)
                     }
                     .disabled(none || app.batchRunning)
                     // Held open, so what is below stays put when a batch starts and ends.
@@ -973,7 +1014,7 @@ struct SelectionPanel: View {
                 onTogglePin: { app.toggleClipboardPin(at: $0) },
                 onRemove: { app.removeClipboardEntry(at: $0) },
                 thumbnail: { await app.clipboardThumbnail($0) }
-            ) { groups, doc in app.pasteInto(groups, doc: doc) }
+            ) { groups, doc, source in app.pasteInto(groups, doc: doc, from: source) }
         }
     }
 

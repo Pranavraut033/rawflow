@@ -58,7 +58,7 @@ struct TripBar: View {
     ) -> some View {
         HStack(spacing: Scale.Space.m) {
             if name { Text(verbatim: s.name).fontWeight(.semibold).lineLimit(1) }
-            StepBar(marks: s.marks, detail: detail, tokens: tokens) { app.flow.open($0, s) }
+            StepBar(marks: s.marks.filter { app.backingUpShown || !$0.step.backsUp }, detail: detail, tokens: tokens) { app.flow.open($0, s) }
             Spacer(minLength: 0)
             if let error = trip.flatMap({ app.flow.errors[$0] }) {
                 // These marks are from before the last change, so they lead nowhere.
@@ -269,11 +269,14 @@ struct RunningLine: View {
     let label: String
     /// What is counted: "74 of 240 files".
     var unit = ""
+    /// Said in place of the job's own count: "74 of 240".
+    var counted: String?
     /// Names the file being worked on under the bar.
     var file = false
     let job: Int?
     /// Cancel was asked and the job is stopping.
     var stopping = false
+    var cancelLabel = "Cancel"
     let cancel: () -> Void
     /// The tray drops the job just before its result arrives; the bar stays where it was.
     @State private var last: JobProgress?
@@ -286,9 +289,9 @@ struct RunningLine: View {
                 Text(verbatim: label).lineLimit(1).truncationMode(.middle).help(Text(verbatim: label))
                 Spacer()
                 if let progress {
-                    Text(verbatim: Navigation.count(progress) + unit).numberRoll(progress.done).muted(tokens)
+                    Text(verbatim: (counted ?? Navigation.count(progress)) + unit).numberRoll(progress.done).muted(tokens)
                 }
-                Button("Cancel", action: cancel).kitButton(.secondary, tokens, busy: job == nil || stopping)
+                Button(cancelLabel, action: cancel).kitButton(.secondary, tokens, busy: job == nil || stopping)
             }
             ProgressView(value: Double(progress?.done ?? 0), total: Double(max(progress?.total ?? 1, 1)))
                 .tint(tokens(.info))

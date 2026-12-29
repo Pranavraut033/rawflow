@@ -14,4 +14,12 @@ uncropped: boolean,
 /**
  * Tints what this mask of the document covers, its place in the list from 0 (S03 §2.27).
  */
-show_mask?: number, };
+show_mask?: number, 
+/**
+ * Shows where this range of brightness is, 0..1 from and to: the rest is grey and darker.
+ */
+show_tones?: [number, number], 
+/**
+ * That range is of what the photo's own curve starts from, not of the finished picture.
+ */
+tones_before_curve: boolean, };

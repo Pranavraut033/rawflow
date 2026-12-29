@@ -6,15 +6,17 @@ use crate::commands::*;
 use crate::error::{ErrorCode, IpcError};
 use crate::jobs::*;
 use crate::registry::{commands, Kind};
-use rawflow_core::backup::{BackupRun, RestorePlan};
+use rawflow_core::auto::{AutoFix, AutoReplaces};
+use rawflow_core::backup::{BackupPhoto, BackupRun, RestorePlan};
 use rawflow_core::cloud::CloudPlaces;
 use rawflow_core::details::{Detail, Details};
 use rawflow_core::edit::{
     ChoiceOption, ControlKind, CropHandle, CropNudge, CropRatio, CropSwap, CurveChannel, CurveEdit,
     CurveOp, EditDoc, ExplainPlan, FineTune, HslTab, LocalEdit, LocalOp, LocalRoom, Panel,
-    PanelControl, PanelSection,
+    PanelControl, PanelSection, PreferPair,
 };
-use rawflow_core::export::{ExportPlan, ExportReport};
+use rawflow_core::export::{ExportPlan, ExportPresets, ExportReport, ExportSample};
+use rawflow_core::level::Levelled;
 use rawflow_core::library::*;
 use rawflow_core::migrate::MigrationReport;
 use rawflow_core::models::ModelInfo;
@@ -27,8 +29,8 @@ use rawflow_core::preview::{
 };
 use rawflow_core::share::Credit;
 use rawflow_core::trips::{
-    MergePlan, MergeReport, PlannedTrip, Problem, RowTag, Trip, TripPlan, TripRow, TripSel,
-    TripStatus,
+    CardPhoto, MergePlan, MergeReport, PlannedTrip, Problem, RowTag, Trip, TripPlan, TripRow,
+    TripSel, TripStatus,
 };
 use rawflow_core::workflow::AutoDoc;
 use std::fmt::Write as _;
@@ -88,6 +90,14 @@ fn export_types(dir: &Path) -> Result<(), String> {
     export::<SetFlagsReq>(dir)?;
     export::<ExportPlanReq>(dir)?;
     export::<ExportRunReq>(dir)?;
+    export::<ExportSampleReq>(dir)?;
+    export::<ExportSample>(dir)?;
+    export::<ExportPresetReq>(dir)?;
+    export::<ExportPresetSaveReq>(dir)?;
+    export::<ExportPresets>(dir)?;
+    export::<CardPhoto>(dir)?;
+    export::<BackupPhotosReq>(dir)?;
+    export::<BackupPhoto>(dir)?;
     export::<PreviewOpenReq>(dir)?;
     export::<PreviewCloseReq>(dir)?;
     export::<PreviewRenderReq>(dir)?;
@@ -101,6 +111,7 @@ fn export_types(dir: &Path) -> Result<(), String> {
     export::<Details>(dir)?;
     export::<Detail>(dir)?;
     export::<RestoreReq>(dir)?;
+    export::<HistoryNameReq>(dir)?;
     export::<SnapshotReq>(dir)?;
     export::<UndoBatchReq>(dir)?;
     export::<MigrateReq>(dir)?;
@@ -173,9 +184,21 @@ fn export_types(dir: &Path) -> Result<(), String> {
     export::<MergePlan>(dir)?;
     export::<MergeReport>(dir)?;
     export::<HistoryEntry>(dir)?;
+    export::<HistoryRow>(dir)?;
     // pulls in `EditDoc`, so it stays below `Details` and `PickWhiteReq`: of two types with one name the first wins
     export::<VersionsReply>(dir)?;
     export::<BatchReport>(dir)?;
+    export::<EditAutoReq>(dir)?;
+    export::<EditAutoTakeBackReq>(dir)?;
+    export::<EditAutoReplacesReq>(dir)?;
+    export::<EditAutoBatchReq>(dir)?;
+    export::<EditQuickBatchReq>(dir)?;
+    export::<EditPreferPairReq>(dir)?;
+    export::<AutoFix>(dir)?;
+    export::<AutoReplaces>(dir)?;
+    export::<PreferPair>(dir)?;
+    export::<LevelLinesReq>(dir)?;
+    export::<Levelled>(dir)?;
     export::<MigrationReport>(dir)?;
     export::<AutoDoc>(dir)?;
     export::<EditDoc>(dir)?;

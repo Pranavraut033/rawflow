@@ -7,8 +7,8 @@ use crate::edit::{self, EditDoc, EditError};
 use crate::failpoint;
 use crate::geometry;
 use crate::library::{
-    iso_utc, kind_of, ExportMeta, ExportRow, ExportRowState, FileKind, ItemKey, Library, Meta,
-    PhotoInfo, PhotoVersion, Progress, StateDoc,
+    iso_utc, kind_of, ExportMeta, ExportRow, ExportRowState, FileKind, FileState, FileStep,
+    ItemKey, Library, Meta, OnFile, PhotoInfo, PhotoVersion, Progress, StateDoc,
 };
 use crate::local::Skip;
 use crate::render::{self, Frame32, Look, RenderError};
@@ -19,6 +19,15 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::mpsc;
+
+mod presets;
+mod sample;
+pub(crate) use presets::valid_own_presets;
+pub use presets::{
+    export_presets, preset_remove, preset_save, preset_settings, preset_use, ExportPreset,
+    ExportPresets,
+};
+pub use sample::{sample, ExportSample, SampleCache, SamplePicture};
 
 /// The sRGB profile every export embeds (S08 §2 item 2; CC0, see `assets/README.md`).
 const SRGB_ICC: &[u8] = include_bytes!("../assets/sRGB-v2-magic.icc");
@@ -65,8 +74,8 @@ impl ExportFormat {
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum MetadataMode {
-    #[default]
     All,
+    #[default]
     NoGps,
     None,
 }
@@ -159,7 +168,7 @@ impl Default for ExportSettings {
             resize: Resize::Original,
             enlarge: Enlarge::None,
             name: "{name}".to_string(),
-            metadata: MetadataMode::All,
+            metadata: MetadataMode::NoGps,
             scope: Scope::Pending,
             jobs: default_jobs(cores),
             every_version: false,
@@ -522,6 +531,15 @@ fn resized(w: usize, h: usize, resize: Resize) -> (usize, usize) {
     }
 }
 
+/// The size of the photo as `doc` crops and turns it, before any resize; `None` when the library has no size for it.
+fn full_size(lib: &Library, hash: &str, doc: &EditDoc) -> Option<(usize, usize)> {
+    let (w, h, orientation) = lib.photo_size(hash).ok().flatten()?;
+    let (look, _) = edit::to_v1(doc).ok()?;
+    let g = edit::resolve(&look.preset, doc).geometry;
+    let full = (w as usize, h as usize);
+    Some(geometry::output_size(&g, orientation, full))
+}
+
 /// Does the written size of `r` equal what `s` would produce for this photo now? The size of the decoded
 /// original comes from `photo_meta`; for a RAW that is the sensor size, so a RAW matches within 2 % (at least
 /// 64 px). An unknown size matches (nothing to compare).
@@ -533,17 +551,12 @@ fn size_ok(
     r: &ExportRow,
     raw: bool,
 ) -> bool {
-    let Ok(Some((w, h, orientation))) = lib.photo_size(hash) else {
-        return true;
-    };
     if r.meta.width == 0 || r.meta.height == 0 {
         return true;
     }
-    let Ok((look, _)) = edit::to_v1(doc) else {
+    let Some((gw, gh)) = full_size(lib, hash, doc) else {
         return true;
     };
-    let g = edit::resolve(&look.preset, doc).geometry;
-    let (gw, gh) = geometry::output_size(&g, orientation, (w as usize, h as usize));
     let (ew, eh) = resized(gw, gh, s.resize);
     // the long edge is exactly `n` when a resize shrank the photo
     let shrunk_to = match s.resize {
@@ -1209,7 +1222,19 @@ pub fn run_locked(
     progress: &dyn Fn(Progress),
     cancel: &AtomicBool,
 ) -> Result<ExportReport, ExportError> {
-    run_inner(lib, plan, progress, cancel, None, lock)
+    run_steps(lib, plan, lock, progress, &|_, _, _| {}, cancel)
+}
+
+/// `run_locked` that also says what became of each file, right after it was written or failed.
+pub fn run_steps(
+    lib: &Library,
+    plan: &ExportPlan,
+    lock: Option<DestLock>,
+    progress: &dyn Fn(Progress),
+    on_file: OnFile,
+    cancel: &AtomicBool,
+) -> Result<ExportReport, ExportError> {
+    run_inner(lib, plan, progress, on_file, cancel, None, lock)
 }
 
 type RenderFn<'a> = &'a (dyn Fn(&Path, &Path) -> Result<(u32, u32), String> + Sync);
@@ -1222,7 +1247,7 @@ pub fn run(
     progress: &dyn Fn(Progress),
     cancel: &AtomicBool,
 ) -> Result<ExportReport, ExportError> {
-    run_inner(lib, plan, progress, cancel, None, None)
+    run_inner(lib, plan, progress, &|_, _, _| {}, cancel, None, None)
 }
 
 /// `run` with the render replaced by `render(source, out) -> (width, height)` or an error code (tests).
@@ -1234,15 +1259,45 @@ pub fn run_with(
     cancel: &AtomicBool,
     render: RenderFn,
 ) -> Result<ExportReport, ExportError> {
-    run_inner(lib, plan, progress, cancel, Some(render), None)
+    run_inner(
+        lib,
+        plan,
+        progress,
+        &|_, _, _| {},
+        cancel,
+        Some(render),
+        None,
+    )
 }
 
 type Done = (usize, usize, Result<bool, Fail>);
+
+/// What a photo's end means for its file; `None` for a full disk, which leaves the photo waiting (S08-A27). The
+/// codes are those the report puts in `failed`.
+fn file_step(item: &PlanItem, r: &Result<bool, Fail>) -> Option<FileStep> {
+    let (state, reason) = match r {
+        Ok(true) => (FileState::Written, None),
+        Ok(false) => (FileState::Unchanged, None),
+        Err(Fail::Stop(code)) if code == "E_EXPORT_DISK_FULL" => return None,
+        Err(Fail::Photo(code) | Fail::Stop(code) | Fail::Record(code)) => {
+            (FileState::Failed, Some(code.clone()))
+        }
+        Err(Fail::Lib(e)) => (FileState::Failed, Some(e.code().to_string())),
+    };
+    Some(FileStep {
+        path: item.source_path.clone(),
+        state,
+        hash: Some(item.hash.clone()),
+        version: item.version,
+        reason,
+    })
+}
 
 fn run_inner(
     lib: &Library,
     plan: &ExportPlan,
     progress: &dyn Fn(Progress),
+    on_file: OnFile,
     cancel: &AtomicBool,
     render: Option<RenderFn>,
     lock: Option<DestLock>,
@@ -1319,6 +1374,9 @@ fn run_inner(
             let done = n as u64 + 1;
             if matches!(r, Err(Fail::Stop(_) | Fail::Record(_) | Fail::Lib(_))) {
                 halt.store(true, Ordering::SeqCst);
+            }
+            if let Some(step) = plan.items.get(i).and_then(|it| file_step(it, &r)) {
+                on_file(step, done, total as u64);
             }
             if let Some(slot) = slots.get_mut(i) {
                 *slot = Some(r);
@@ -1419,6 +1477,30 @@ fn bytes16(frame: Frame32) -> Vec<u8> {
     out
 }
 
+fn enc<E>(_: E) -> RenderError {
+    RenderError::Encode
+}
+
+fn encode_jpeg(
+    img: &image::RgbImage,
+    quality: u8,
+    app1: Option<&[u8]>,
+) -> Result<Vec<u8>, RenderError> {
+    let (w, h) = match (u16::try_from(img.width()), u16::try_from(img.height())) {
+        (Ok(a), Ok(b)) => (a, b),
+        _ => return Err(RenderError::Encode),
+    };
+    let mut jpeg = Vec::new();
+    let mut e = jpeg_encoder::Encoder::new(&mut jpeg, quality);
+    e.add_icc_profile(SRGB_ICC).map_err(enc)?;
+    e.encode(img, w, h, jpeg_encoder::ColorType::Rgb)
+        .map_err(enc)?;
+    match app1 {
+        Some(a) => exif::insert_app1(&jpeg, a).ok_or(RenderError::Encode),
+        None => Ok(jpeg),
+    }
+}
+
 /// The file bytes of a float frame (S08 §2 item 2): `quantize8` and the JPEG encoder at `quality`, or
 /// `quantize16` and the TIFF or PNG encoder at `Rgb16`; the sRGB profile is embedded in all three. `app1`
 /// is the EXIF segment of a JPEG. The same frame gives the same bytes on every run. The frame is taken
@@ -1432,9 +1514,6 @@ pub fn encode_frame(
     app1: Option<&[u8]>,
 ) -> Result<Vec<u8>, RenderError> {
     use image::ImageEncoder;
-    fn enc<E>(_: E) -> RenderError {
-        RenderError::Encode
-    }
     let dims = |f: &Frame32| match (u32::try_from(f.w), u32::try_from(f.h)) {
         (Ok(w), Ok(h)) if w > 0 && h > 0 => Ok((w, h)),
         _ => Err(RenderError::Encode),
@@ -1444,19 +1523,7 @@ pub fn encode_frame(
         ExportFormat::Jpeg => {
             let img = render::quantize8(&frame);
             drop(frame);
-            let (w16, h16) = match (u16::try_from(w), u16::try_from(h)) {
-                (Ok(a), Ok(b)) => (a, b),
-                _ => return Err(RenderError::Encode),
-            };
-            let mut jpeg = Vec::new();
-            let mut e = jpeg_encoder::Encoder::new(&mut jpeg, quality);
-            e.add_icc_profile(SRGB_ICC).map_err(enc)?;
-            e.encode(&img, w16, h16, jpeg_encoder::ColorType::Rgb)
-                .map_err(enc)?;
-            match app1 {
-                Some(a) => exif::insert_app1(&jpeg, a).ok_or(RenderError::Encode),
-                None => Ok(jpeg),
-            }
+            encode_jpeg(&img, quality, app1)
         }
         ExportFormat::Tiff16 => {
             let bytes = bytes16(frame);
@@ -1479,6 +1546,65 @@ pub fn encode_frame(
     }
 }
 
+/// Stage 1–5 and the resize of `produce`. The caller holds a decode permit.
+fn developed(
+    source: &Path,
+    look: &Look,
+    doc: &EditDoc,
+    resize: Resize,
+    seed: u64,
+) -> Result<Frame32, Fail> {
+    let (frame, done) = render::frame(source, look, doc, seed).map_err(|e| render_fail(&e))?;
+    // The model's file was there but gave no answer: as without it, no file may count as this photo's.
+    if done.skipped_masks.iter().any(|m| m.why == Skip::NoModel) {
+        return Err(Fail::Photo(models::MISSING.to_string()));
+    }
+    let t = render::timing::start();
+    let frame = match resize {
+        Resize::Original => frame,
+        Resize::LongEdge(n) => {
+            let full = (frame.w, frame.h);
+            let mut small = geometry::resize(frame, n);
+            if (small.w, small.h) != full {
+                render::sharpen_shrunk(&mut small);
+            }
+            small
+        }
+    };
+    render::timing::add("resize", t);
+    Ok(frame)
+}
+
+/// The EXIF segment of a JPEG; `None` for the other formats, which carry none.
+fn exif_block(source: &Path, s: &ExportSettings, info: &PhotoInfo) -> Option<Vec<u8>> {
+    (s.format == ExportFormat::Jpeg).then(|| {
+        // best effort: an original whose EXIF cannot be read gets a block without fields
+        let meta = match s.metadata {
+            MetadataMode::None => Meta::default(),
+            _ => exif::read(source).unwrap_or_default(),
+        };
+        exif::app1_with(&meta, info, s.metadata)
+    })
+}
+
+/// The look a document renders with; a preset that is installed but whose LUT file is gone is `E_LUT_MISSING`.
+fn look_of(doc: &EditDoc) -> Result<Look, Fail> {
+    let (look, _) = edit::to_v1(doc).map_err(|e| {
+        let id = doc.preset.as_deref();
+        if let Some(id) = id.map(|p| p.split('@').next().unwrap_or(p)) {
+            if let Err(l) = crate::presets::check_lut(id) {
+                return render_fail(&l);
+            }
+        }
+        Fail::Photo(e.code().to_string())
+    })?;
+    Ok(look)
+}
+
+fn seed_of(hash: &str) -> u64 {
+    u64::from_str_radix(hash.get(..16).unwrap_or("0"), 16).unwrap_or(0)
+}
+
 /// Stage 1–5, resize (then sharpen, when that shrank the photo), quantise, encode (EXIF for a JPEG); returns the
 /// file bytes and their size.
 fn produce(
@@ -1492,32 +1618,8 @@ fn produce(
     // Held through the encode, which keeps its own copies of the frame (S08 item 18): at most
     // `mem::limits().background` full-resolution renders exist at once, whatever `jobs` is.
     let _permit = crate::mem::acquire(crate::mem::Class::Background);
-    let (frame, done) = render::frame(source, look, doc, seed).map_err(|e| render_fail(&e))?;
-    // The model's file was there but gave no answer: as without it, no file may count as this photo's.
-    if done.skipped_masks.iter().any(|m| m.why == Skip::NoModel) {
-        return Err(Fail::Photo(models::MISSING.to_string()));
-    }
-    let t = render::timing::start();
-    let frame = match s.resize {
-        Resize::Original => frame,
-        Resize::LongEdge(n) => {
-            let full = (frame.w, frame.h);
-            let mut small = geometry::resize(frame, n);
-            if (small.w, small.h) != full {
-                render::sharpen_shrunk(&mut small);
-            }
-            small
-        }
-    };
-    render::timing::add("resize", t);
-    let app1 = (s.format == ExportFormat::Jpeg).then(|| {
-        // best effort: an original whose EXIF cannot be read gets a block without fields
-        let meta = match s.metadata {
-            MetadataMode::None => Meta::default(),
-            _ => exif::read(source).unwrap_or_default(),
-        };
-        exif::app1_with(&meta, info, s.metadata)
-    });
+    let frame = developed(source, look, doc, s.resize, seed)?;
+    let app1 = exif_block(source, s, info);
     // ponytail: "encode" here is quantise + encode + EXIF (v1's also held write and rename).
     let t = render::timing::start();
     let (w, h) = (frame.w as u32, frame.h as u32);
@@ -1575,19 +1677,7 @@ fn run_one(
         return Err(Fail::Photo(models::MISSING.to_string()));
     }
     failpoint!("export.after_hash");
-    let (look, _) = edit::to_v1(&doc).map_err(|e| {
-        // a preset that is installed but whose LUT file is gone fails to load: E_LUT_MISSING, no fallback
-        if let Some(id) = doc
-            .preset
-            .as_deref()
-            .map(|p| p.split('@').next().unwrap_or(p))
-        {
-            if let Err(l) = crate::presets::check_lut(id) {
-                return render_fail(&l);
-            }
-        }
-        Fail::Photo(e.code().to_string())
-    })?;
+    let look = look_of(&doc)?;
     let Some(source) = st.original() else {
         // a file is there, but changed since the photo was read (cut short, or another card's): never exported as it
         let changed = st.paths.iter().any(|p| p.is_file());
@@ -1639,7 +1729,7 @@ fn run_one(
             .to_string(),
         ));
     }
-    let seed = u64::from_str_radix(item.hash.get(..16).unwrap_or("0"), 16).unwrap_or(0);
+    let seed = seed_of(&item.hash);
     failpoint!("export.before_render");
     let rendered = match render {
         Some(f) => f(&item.source_path, &tmp).map_err(code_fail),

@@ -4,6 +4,8 @@
 > So the sketch shows the idea, not the final look. What is marked [P] is still a proposal: build it so it is easy to change, and never cite it as the owner's choice. Part 1 is what a person sees and does. Part 2, how
 > levelling decides, waits for its test in [first-launch.md](../first-launch.md) §5 Phase 1.
 > Where this sheet and S10 or S14 disagree on layout, this one wins.
+> Built, Mac app, 2026-12-28: steps 1 to 4 of §6, and Draw a line and Guided from step 5. The owner has not judged the look yet.
+> Left out, because each failed its own test (`docs/spikes.md`): Auto straighten, Upright and the smart lasso. The plain lasso waits, because it needs a new stored mask shape.
 > Marks: **[O]** asked for or decided by the owner on 2026-12-27 · **[P]** proposal, needs the owner's OK · **[X]** exists today, checked in the code.
 > Wireframes: [v2-first-trip.html](../../../design/wireframes/v2-first-trip.html). The owner judges the look in the running app.
 
@@ -82,11 +84,11 @@ Three sizes of the same button. Each measures **this photo**. None of them picks
 |---|---|---|
 | Light | Yes | [X] `edit_auto_light` |
 | Detail (noise) | Yes | [X] `edit_auto_noise` |
-| Detail (sharpening) | [open] whether the strength can be measured | Not built |
-| White balance | Yes | The correction exists as `normalize.auto_wb` (off, gentle, full) and shows only as a line of text. Needs a button and a way to read the result |
-| Straighten (in Crop) | Yes | Not built. Waits for test 1c; until it passes, there is no button and the master leaves it out |
+| Detail (sharpening) | [open] whether the strength can be measured | Not built. Auto for Detail sets noise only |
+| White balance | Yes | Built. It writes ordinary warmth and tint values. How strongly it corrects is for the owner to judge |
+| Straighten (in Crop) | Yes | Left out: test 1c failed (it acted on 37 % of 376 turned photos; the bar was 40 %). There is no button and the master leaves it out |
 | Lens | Yes, when the lens is known | *Not checked* what runs on its own already |
-| Vertical and horizontal (in Crop) | Its own button only, "Upright" (§3.5). Never in the master, because it reshapes the photo [P] | Not built |
+| Vertical and horizontal (in Crop) | Its own button only, "Upright" (§3.5). Never in the master, because it reshapes the photo [P] | Left out, with Upright |
 | Curve, colour mixer, colour grading, effects | No: these are taste, and there is nothing to measure [P] | |
 
 - After any of them, a short list shows each part and its result: "Light +0.4", "White balance cooler", "Noise 18", "Straighten 1.2°". A click on one takes only that part back.
@@ -102,16 +104,18 @@ Three sizes of the same button. Each measures **this photo**. None of them picks
 
 | Tool | What it does | Today |
 |---|---|---|
-| **Auto** (straighten) | Turns the photo so near-level and near-upright lines are straight | Not built (test 1c) |
-| **Draw a line** | Drag along anything that should be level or upright; the photo turns to it | Not found in the crop panel |
-| **Guided** | Draw two to four lines along edges that should be straight, such as walls. The photo corrects when the second is drawn. A magnifier helps to place the ends | Not built |
-| **Upright** | Straightens leaning buildings in one click; says so when it finds no clear lines | Not built |
-| Vertical, Horizontal | Sliders, with a grid while they move | [X], without a grid |
+| **Auto** (straighten) | Turns the photo so near-level and near-upright lines are straight | Left out: test 1c failed |
+| **Draw a line** | Drag along anything that should be level or upright; the photo turns to it | Built |
+| **Guided** | Draw two to four lines along edges that should be straight, such as walls. The photo corrects when the second is drawn. A magnifier helps to place the ends | Built |
+| **Upright** | Straightens leaning buildings in one click; says so when it finds no clear lines | Left out: it needs the same line finder |
+| Vertical, Horizontal | Sliders, with a grid while they move | Built |
 | Fill the frame | Crops the empty corners; on by default | *Not checked* for Vertical and Horizontal |
 
-Guided and Upright write `vertical`, `horizontal` and `straighten`, so no new stored field is needed if those three can express the result. **To check first:** two free guides may need more.
+Guided and Upright write `vertical`, `horizontal` and `straighten`, so no new stored field is needed if those three can express the result. Checked: two to four guides are met with those three sliders, and a set that cannot be met is refused in words.
 
 ### 3.6 Masks: smart lasso [O]
+
+**Left out of the first version:** in its spike 8 of 14 fresh, clear objects were usable, and the bar was 8 of 10 (`docs/spikes.md`).
 
 - Draw loosely around something. On letting go, the line pulls in to its edge. Add and Subtract take another loop. A plain lasso (Option held) keeps the line as drawn.
 - The drawn loop is always kept, so the mask can be made again.
@@ -127,6 +131,8 @@ click to go there. Added here:
 
 - The icon of the changed section leads each row, so the list can be scanned. [P]
 - A step is named and pinned with one click on its bookmark; named steps stay at the top. [P]
+- Steps fold while each is at most 60 s after the one before it, not 60 s in all; a named step and the current one start a row of their own. [P]
+- Taking the name off a step never deletes it. [P]
 
 ### 3.8 Details, redesigned with icons [O]
 
@@ -230,7 +236,9 @@ Wherever photos stand in a row, the row looks like a strip of negatives: Edit's 
 - Changing anything turns the name into "Messages, changed" and offers "Save as a preset". Nothing is overwritten without being asked for.
 - Own presets can be removed. Two presets cannot share a name. Presets are locked while files are being saved.
 - In the app they are called "Export presets", because "preset" alone means a look (S06).
-- In the core this is a name beside the existing `ExportSettings` (without its scope and speed), so the CLI can use a preset by name too. S08 lists named presets as left out; that line changes when this sheet is accepted.
+- In the core this is a name beside the existing `ExportSettings` (without its scope and speed), so the CLI can use a preset by name too.
+- The three built-in ones leave location and folder as the person set them, so "Messages" never puts a location back that was taken out. [P]
+- Presets are kept on this computer only, because a folder is one of its own. [P]
 
 **The export choices** [O: this box needed a redesign]. Shown the new design in the sketch, the owner said "Looks right" (2026-12-28), so it is [O]:
 
@@ -241,7 +249,7 @@ Wherever photos stand in a row, the row looks like a strip of negatives: Edit's 
 - **Folder** is chosen, never typed: recent folders and "Choose…" (the sketch has a fixed list).
 - The line after an export names the folder those files went to, even when the choices change afterwards.
 
-**Export remembers.** The first screen is one line, "JPEG, full size, to Pictures", one button and "Change". GPS location is taken out unless the person keeps it. [P: today's default keeps it]
+**Export remembers.** The first screen is one line, "JPEG, full size, to Pictures", one button and "Change". GPS location is taken out unless the person keeps it. [O, 2026-12-28] Export choices saved in a library before that stay as they are.
 
 **Seeing a photo on the Backup page** [O]: resting the pointer on a pair for half a second, or clicking it, shows the photo large. It is only the image, floating by the pair, and it
 moves to the next photo pointed at. Once open it stays until the pointer leaves the section (owner, 2026-12-28; a fixed panel at the side was drawn first and replaced). Details [P], drawn in the sketch:
@@ -313,6 +321,8 @@ Each step is useful alone, and can ship without the next.
 5. **Draw a line, Guided, Upright, Auto straighten** as each passes its test.
 6. **Smart lasso**, after its spike.
 
+Outcome on 2026-12-28: 1 to 4 built; from 5, Draw a line and Guided; 6 left out.
+
 Steps 5 and 6 are the only new tools. If one is not reliable, it waits; the release does not.
 
 ## 7. Acceptance cases (draft; numbered as S15 cases, with rows in S11, on acceptance)
@@ -338,6 +348,18 @@ Steps 5 and 6 are the only new tools. If one is not reliable, it waits; the rele
 | E17 | The curve shows all five names at the panel's narrowest width, none covered by a point or the line; opening the curve and touching nothing leaves the photo and its history unchanged |
 | E18 | An export preset sets format, quality, size, location and folder at once; a changed one is never overwritten on its own; the app and the CLI give the same files for the same preset |
 | E19 | With 750 photos the tray sleeps after 9 s and saving goes on; pointing at it, a failure and the end wake it; the 750 files take no longer than with the page closed (within 5%) |
+
+**How they stand on 2026-12-28.** "Engine" means a small automatic test on the engine passes; it says nothing about how the page looks or feels.
+
+| Cases | State |
+|---|---|
+| E4, E5, E7, E8, E13, E18 | Engine tested. The buttons and pages on top were built, not tested by a person |
+| E9, E10 | The engine reports each file only after its check or write, and the app shows only what it reports: both tested. The tray's beat on a real 200-photo export is not |
+| E14 | The engine test covers the angle. The still frame was not checked by eye |
+| E2 | Press and hold was seen working in the test copy |
+| E17 | The five names were seen at the panel's width; dragging a waiting point was not |
+| E1, E3, E15, E16 | Built, no test of their own |
+| E6, E11, E12, E19 | Not tested: they need a trackpad, a keyboard-only pass, three people, and 750 photos |
 
 ## 8. Open, for the owner
 

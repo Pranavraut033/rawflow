@@ -1,21 +1,21 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// The Look tab: preset shelves, card thumbs, hover, applying a preset, and the Auto buttons.
+// The Look tab: preset shelves, card thumbs, hover, applying a preset, and "Suggest a look".
 import RawflowKit
 import enum RawflowProtocol.JSON
 import struct RawflowProtocol.ApplyPresetReq
 import struct RawflowProtocol.AutoDoc
 import struct RawflowProtocol.CommitReq
-import struct RawflowProtocol.EditDoc
 import struct RawflowProtocol.HashReq
 import struct RawflowProtocol.PresetEntry
 import struct RawflowProtocol.PreviewHoverReq
 import struct RawflowProtocol.PreviewLookThumbsReq
+import struct RawflowProtocol.RestoreReq
 import struct RawflowProtocol.ShelfQueryReq
 
 extension EditModel {
     var autoBusy: Bool { autoHash != nil && autoHash == hash }
 
-    /// Auto picks a look for this photo and says why (key A, the Auto card); one commit with origin auto.
+    /// "Suggest a look" picks one for this photo and says why (the Look tab's card, the Photo menu); one commit with origin auto.
     func auto() {
         guard let client, let hash, disabled == nil, autoHash != hash else { return }
         autoHash = hash
@@ -63,68 +63,16 @@ extension EditModel {
     }
 
     /// The photo's edit as it is to be saved; nil once the photo was left.
-    private func edit(of hash: String) -> JSON? { hash == self.hash ? savedDoc : nil }
+    func edit(of hash: String) -> JSON? { hash == self.hash ? savedDoc : nil }
 
     /// Saves what was changed on the photo, once no slider is held. False when it could not be saved: the banner says so.
-    private func allSaved(of hash: String) async -> Bool {
+    func allSaved(of hash: String) async -> Bool {
         while hash == self.hash, schedule.editing {
             await settle()
             if schedule.editing { try? await Task.sleep(for: .milliseconds(5)) }  // a slider is held
         }
         if hash == self.hash, uncommitted { await commit() }
         return hash != self.hash || !uncommitted
-    }
-
-    /// Auto light (the Light section's Auto row): sets the Light sliders in one commit with origin auto.
-    func autoLight() {
-        autoEdit(.light, said: "Auto light applied") { try await $0.editAutoLight(HashReq(hash: $1)) }
-    }
-
-    /// Auto noise (the Detail section header's Auto button): sets the noise reduction sliders with origin auto.
-    func autoNoise() {
-        autoEdit(.noise, said: "Auto noise applied") { try await $0.editAutoNoise(HashReq(hash: $1)) }
-    }
-
-    private func autoEdit(
-        _ which: AutoEdit, said: String,
-        step: @escaping (ServeClient, String) async throws -> EditDoc
-    ) {
-        guard let client, let hash, disabled == nil, autoEditing == nil else { return }
-        autoEditing = which
-        autosRunning += 1
-        Task {
-            defer {
-                autosRunning -= 1
-                autoEditing = nil
-            }
-            await flush()
-            do {
-                // The core sets the sliders on the stored edit and saves it. What was changed meanwhile (a crop, say) is
-                // saved over that, and Auto then sets them again on top, so neither is lost.
-                var next = JSON.null
-                while true {
-                    guard await allSaved(of: hash) else { return }
-                    let asked = edit(of: hash)
-                    try await inTurn { next = try JSON(encoding: try await step(client, hash)) }
-                    if asked == edit(of: hash) { break }
-                    await settle()
-                }
-                guard hash == self.hash else { return }
-                adopt(next)
-                syncCurve()
-                docStamp += 1
-                docVersion += 1
-                epoch.bump()
-                uncommitted = false
-                refreshFine()
-                announce(said)
-                invalidate()
-                await loadHistory()
-                succeeded()
-            } catch {
-                failed(error)
-            }
-        }
     }
 
     // MARK: Look panel (Tauri `LookPanel.tsx`): the shelves, search and which presets are shown are the core's.
@@ -198,22 +146,34 @@ extension EditModel {
         }
     }
 
-    /// The pointer is on a card (or left it): the preset on the whole photo, over the main frame.
-    func hover(_ id: String?) {
-        hovering = id
-        guard let id else {
+    /// The pointer is on a card or a History step (or left it): that edit on the whole photo, over the main frame.
+    func hover(_ what: Hover?) {
+        // A click has just gone to a step, or the photo shows it already: there is nothing to preview.
+        if case .step(let seq) = what, wholeEdits > 0 || history?.contains(where: { $0.isCurrent && $0.seq == seq }) == true {
+            return
+        }
+        hovering = what
+        guard let what else {
             hoverFrame = nil
             return
         }
-        guard let client, let session, disabled == nil else { return }
-        let text = doc.text()
+        guard let client, let session, let hash, disabled == nil, !cropping, !picking, !toolOpen else { return }
+        let shown = doc
         let view = wire(shownPos)  // the main frame's view, so the hover lines up with it when zoomed
         Task {
             do {
-                let result = try await client.previewHover { rid in
-                    PreviewHoverReq(docJson: text, presetId: id, requestId: rid, session: session, view: view)
+                let (text, preset): (String, String?)
+                switch what {
+                case .look(let id): (text, preset) = (shown.text(), id)
+                case .step(let seq):
+                    let step = try await client.libraryHistoryDoc(RestoreReq(hash: hash, seq: seq))
+                    guard hovering == what, self.session == session else { return }
+                    (text, preset) = (try JSON(encoding: step).text(), nil)
                 }
-                guard hovering == id, self.session == session, wire(shownPos) == view, let copied = result.frames,
+                let result = try await client.previewHover { rid in
+                    PreviewHoverReq(docJson: text, presetId: preset, requestId: rid, session: session, view: view)
+                }
+                guard hovering == what, self.session == session, wire(shownPos) == view, let copied = result.frames,
                     let f = copied.frames.first,
                     hoverLanes.admit(session: f.session, kind: f.kind, requestId: f.requestId),
                     let image = Self.image(copied, f)

@@ -3,8 +3,9 @@
 #![deny(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 
 use crate::index::{Index, Photo};
-use crate::library::{camera_jpegs, kind_of, FileKind, Progress};
+use crate::library::{camera_jpegs, kind_of, FileKind, FileState, FileStep, OnFile, Progress};
 use serde::Serialize;
+use std::cell::Cell;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fs::File;
 use std::io::{Read, Write};
@@ -116,6 +117,11 @@ pub(crate) fn ext(p: &Path) -> String {
 /// Copy `src` to `dst` while hashing, then re-read `dst` and check the hash matches.
 /// The source is only ever opened for reading.
 pub(crate) fn copy_verified(src: &Path, dst: &Path) -> Result<(String, u64), Error> {
+    copy_verified_with(src, dst, &|| {})
+}
+
+/// `copy_verified`; `copied` is called when the copy is written and not yet read back.
+fn copy_verified_with(src: &Path, dst: &Path, copied: &dyn Fn()) -> Result<(String, u64), Error> {
     let tmp = dst.with_extension("part");
     let mut r = File::open(src)?;
     let mut w = File::create(&tmp)?;
@@ -136,6 +142,7 @@ pub(crate) fn copy_verified(src: &Path, dst: &Path) -> Result<(String, u64), Err
     }
     w.sync_all()?;
     drop(w);
+    copied();
     let want = h.finalize().to_hex().to_string();
     if hash_file(&tmp)? != want {
         std::fs::remove_file(&tmp)?; // our own partial copy, never the source
@@ -154,11 +161,11 @@ fn may_write(src: &Path, dst: &Path) -> Result<bool, Error> {
 }
 
 /// `copy_verified`, or the hash of the identical file already at `dst` (0 bytes copied).
-fn copy_or_adopt(src: &Path, dst: &Path) -> Result<(String, u64), Error> {
+fn copy_or_adopt(src: &Path, dst: &Path, copied: &dyn Fn()) -> Result<(String, u64), Error> {
     if dst.exists() {
         return Ok((hash_file(dst)?, 0));
     }
-    copy_verified(src, dst)
+    copy_verified_with(src, dst, copied)
 }
 
 pub fn hash_file(p: &Path) -> std::io::Result<String> {
@@ -413,9 +420,20 @@ pub fn import_with(
     progress: &dyn Fn(Progress),
     cancel: &AtomicBool,
 ) -> Result<ImportReport, Error> {
+    import_steps(src, shoot, progress, &|_, _, _| {}, cancel)
+}
+
+/// `import_with` that also says when each photo is copied and when its copy is checked.
+pub fn import_steps(
+    src: &Path,
+    shoot: &str,
+    progress: &dyn Fn(Progress),
+    on_file: OnFile,
+    cancel: &AtomicBool,
+) -> Result<ImportReport, Error> {
     // a trip's own folder (S13 §2 item 2); `cache_dir()/<shoot>` for every shoot from before trips
     let dest = crate::trips::dir_of(shoot);
-    import_into(src, shoot, &dest, &|_| true, progress, cancel)
+    import_into(src, shoot, &dest, &|_| true, progress, on_file, cancel)
 }
 
 /// What tells two card files apart before anything is hashed: lower-case stem and size.
@@ -609,7 +627,7 @@ fn refill_pair(ix: &Index, known: &mut Known, h: &Held, at: &str, j: &Path) -> R
     if !may_write(j, &dst)? {
         return Ok(false);
     }
-    let (hash, _) = copy_or_adopt(j, &dst)?;
+    let (hash, _) = copy_or_adopt(j, &dst, &|| {})?;
     let name = dst.file_name().unwrap_or_default().to_string_lossy();
     let (at, size) = (j.display().to_string(), j.metadata()?.len());
     known.claim(ix, &at, &hash)?;
@@ -628,6 +646,7 @@ pub fn import_into(
     dest: &Path,
     keep: &dyn Fn(&Path) -> bool,
     progress: &dyn Fn(Progress),
+    on_file: OnFile,
     cancel: &AtomicBool,
 ) -> Result<ImportReport, Error> {
     let cache = dest.to_path_buf();
@@ -655,14 +674,31 @@ pub fn import_into(
     };
 
     let total = photos().count() as u64;
-    let mut done = 0u64;
-    let mut tick = |f: &Path| {
-        done += 1;
+    let done = Cell::new(0u64);
+    let tick = |f: &Path| {
+        done.set(done.get() + 1);
         progress(Progress {
-            done,
+            done: done.get(),
             total,
             current: Some(f.to_path_buf()),
         });
+    };
+    let step = |f: &Path, state: FileState, reason: Option<&str>| {
+        let told = FileStep {
+            path: f.to_path_buf(),
+            state,
+            hash: None,
+            version: None,
+            reason: reason.map(str::to_string),
+        };
+        on_file(told, done.get(), total);
+    };
+    let say = |f: &Path, state: FileState| {
+        step(
+            f,
+            state,
+            (state == FileState::Failed).then_some("name_taken"),
+        );
     };
 
     for item in &items {
@@ -693,15 +729,24 @@ pub fn import_into(
             if let (Some(j), Some(hj)) = (pair, &held_jpg) {
                 known.put_back(&ix, &j.display().to_string(), hj)?;
             }
-            if !h.local.exists() {
-                copy_verified(f, &h.local)?; // cache was purged; refill it
+            let gone = !h.local.exists();
+            if gone {
+                // cache was purged; refill it
+                copy_verified_with(f, &h.local, &|| say(f, FileState::Copied))
+                    .inspect_err(|_| step(f, FileState::Failed, Some("copy_failed")))?;
             }
+            let mut state = match gone {
+                true => FileState::Checked,
+                false => FileState::Already,
+            };
             if let Some(j) = pair.filter(|_| h.photo) {
                 if !refill_pair(&ix, &mut known, &h, &at, j)? {
                     rep.conflicts.push(j.display().to_string());
+                    state = FileState::Failed;
                 }
             }
             rep.already_imported += 1;
+            say(f, state);
             tick(f);
             continue;
         }
@@ -733,15 +778,17 @@ pub fn import_into(
         }
         let Some((id, dst, jpg)) = free else {
             rep.conflicts.push(at); // never overwrite a different file
+            say(f, FileState::Failed);
             tick(f);
             continue;
         };
-        let (hash, n) = copy_or_adopt(f, &dst)?;
+        let (hash, n) = copy_or_adopt(f, &dst, &|| say(f, FileState::Copied))
+            .inspect_err(|_| step(f, FileState::Failed, Some("copy_failed")))?;
         rep.bytes_copied += n;
         known.claim(&ix, &at, &hash)?;
         ix.add_photo(&id, &at, &dst.display().to_string(), size, &hash)?;
         if let Some((j, jdst)) = &jpg {
-            let (jh, jn) = copy_or_adopt(j, jdst)?;
+            let (jh, jn) = copy_or_adopt(j, jdst, &|| {})?;
             rep.bytes_copied += jn;
             let jat = j.display().to_string();
             known.claim(&ix, &jat, &jh)?;
@@ -751,6 +798,7 @@ pub fn import_into(
             known.add_photo(&p);
         }
         rep.imported += 1;
+        say(f, FileState::Checked);
         tick(f);
     }
     Ok(rep)

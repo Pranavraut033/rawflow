@@ -134,6 +134,8 @@ fn req(id: u64, p: Params, zoom: Zoom, viewport: (u32, u32)) -> RenderRequest {
         clip_highlights: false,
         clip_shadows: false,
         show_mask: None,
+        show_tones: None,
+        tones_before_curve: false,
     }
 }
 
@@ -417,12 +419,12 @@ fn s03_hover_doc() {
     };
     let (look, v1) = rawflow_core::edit::to_v1(&applied).unwrap();
     let p = v1_resolve(&look.preset, &v1);
-    let a = e.hover_doc(s, 3, &doc, &pid, None).unwrap();
+    let a = e.hover_doc(s, 3, &doc, Some(&pid), None).unwrap();
     assert_eq!((a.request_id, a.kind), (3, FrameKind::Hover));
     let b = e.hover(s, 4, &p, Some(&look), None).unwrap();
     assert_eq!(a.rgba, b.rgba);
     assert_eq!(
-        e.hover_doc(s, 5, &doc, "no-such-preset", None)
+        e.hover_doc(s, 5, &doc, Some("no-such-preset"), None)
             .unwrap_err()
             .code(),
         "E_PRESET_MISSING"
@@ -537,11 +539,13 @@ fn s03_a44_hover_doc_is_hover_of_the_document_with_the_preset_applied() {
     assert_ne!(applied, doc);
     let p = rawflow_core::edit::resolve(&look.preset, &applied);
     let want = e.hover(s, 3, &p, Some(&look), None).unwrap();
-    let got = e.hover_doc(s, 3, &doc, "moody-dark", None).unwrap();
+    let got = e.hover_doc(s, 3, &doc, Some("moody-dark"), None).unwrap();
     assert_eq!((got.request_id, got.kind), (3, FrameKind::Hover));
     assert_eq!(got.rgba, want.rgba);
     // The version in the id is informational, as everywhere (S06-A9).
-    let again = e.hover_doc(s, 4, &doc, "moody-dark@0.0.1", None).unwrap();
+    let again = e
+        .hover_doc(s, 4, &doc, Some("moody-dark@0.0.1"), None)
+        .unwrap();
     assert_eq!(again.rgba, want.rgba);
 }
 
@@ -932,6 +936,8 @@ fn s03_a42_doc_forms_match_params() {
                 dragging: false,
                 uncropped: false,
                 show_mask: None,
+                show_tones: None,
+                tones_before_curve: false,
             },
         )
         .unwrap();
@@ -1440,6 +1446,8 @@ fn doc_req(id: u64, doc: &EditDoc, zoom: Zoom, viewport: (u32, u32)) -> DocReque
         dragging: false,
         uncropped: false,
         show_mask: None,
+        show_tones: None,
+        tones_before_curve: false,
     }
 }
 
@@ -1599,6 +1607,67 @@ fn s03_a23_clipping_overlay() {
         .map(|(i, _)| i)
         .collect();
     assert_eq!(red, vec![300 * 800 + 400]);
+}
+
+/// S15 §3.9: a range of brightness keeps its pixels, the rest is grey and darker; neighbouring ranges share none and miss
+/// none.
+#[test]
+fn s15_show_tones_dims_the_rest() {
+    let (w, h) = (1024usize, 2usize);
+    let px = (0..w * h)
+        .map(|i| {
+            let t = (i % w) as f32 / (w - 1) as f32;
+            [t * t, t * t, if i < w { t * t } else { 0.2 }]
+        })
+        .collect();
+    let e = Engine::new(false);
+    let s = e.open_linear(plain(px, w, h)).unwrap();
+    let mut id = 0;
+    let mut go = |tones| {
+        id += 1;
+        let mut r = req(id, flat(), Zoom::Fit, (2560, 1000));
+        r.show_tones = tones;
+        e.render(s, &r).unwrap().rgba
+    };
+    let off = go(None);
+    let mut kept = vec![0; off.len() / 4];
+    for range in [[0.0, 0.39], [0.39, 0.61], [0.61, 1.0]] {
+        for (i, (a, b)) in off
+            .chunks_exact(4)
+            .zip(go(Some(range)).chunks_exact(4))
+            .enumerate()
+        {
+            let y =
+                (0.2126 * f32::from(a[0]) + 0.7152 * f32::from(a[1]) + 0.0722 * f32::from(a[2]))
+                    / 255.0;
+            if y >= range[0] && (y < range[1] || range[1] == 1.0) {
+                assert_eq!(a, b);
+                kept[i] += 1;
+            } else {
+                assert!(b[0] == b[1] && b[1] == b[2], "{b:?} is grey");
+                assert!(
+                    f32::from(b[0]) <= y * 255.0 * 0.5,
+                    "{b:?} is darker than {a:?}"
+                );
+            }
+        }
+    }
+    assert!(kept.iter().all(|&n| n == 1));
+    // Under the curve a part is what the curve starts from: lifted blacks are still the blacks.
+    let lit = |before_curve: bool| {
+        let mut r = req(
+            90 + u64::from(before_curve),
+            flat(),
+            Zoom::Fit,
+            (2560, 1000),
+        );
+        r.params.curves_photo.luma = vec![[0.0, 0.5], [1.0, 1.0]];
+        r.show_tones = Some([0.0, 0.18]);
+        r.tones_before_curve = before_curve;
+        let px = e.render(s, &r).unwrap().rgba;
+        px.chunks_exact(4).filter(|p| p[0] >= 120).count()
+    };
+    assert!(lit(false) == 0 && lit(true) > 0);
 }
 
 #[test]
@@ -2219,8 +2288,8 @@ fn s03_a52_uncropped_frame() {
         .next()
         .unwrap();
     assert_eq!(
-        e.hover_doc(s, 10, &doc, &pid, None).unwrap().rgba,
-        e.hover_doc(fresh, 10, &doc, &pid, None).unwrap().rgba
+        e.hover_doc(s, 10, &doc, Some(&pid), None).unwrap().rgba,
+        e.hover_doc(fresh, 10, &doc, Some(&pid), None).unwrap().rgba
     );
     // Lens distortion (the test is before the lens): no panic, the corners stay transparent.
     let mut lin = synth(1200, 800);

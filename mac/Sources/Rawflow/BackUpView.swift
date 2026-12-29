@@ -7,6 +7,7 @@ import struct RawflowProtocol.BackupPlan
 import struct RawflowProtocol.BackupReport
 import enum RawflowProtocol.CardDest
 import struct RawflowProtocol.TripStatus
+import struct RawflowProtocol.TripStatusReq
 import SwiftUI
 
 struct BackUpView: View {
@@ -17,6 +18,10 @@ struct BackUpView: View {
     /// The place whose cloud folder is being typed.
     @State private var typing: BackUpModel.Place?
     @State private var remote = ""
+    /// The height of what stands over the pairs, and the least it keeps after a pair was held: that pair must not move away
+    /// from under the pointer when the progress takes the place of the result.
+    @State private var above: CGFloat = 0
+    @State private var keep: CGFloat = 0
     @Environment(\.uiPolicy) private var policy
 
     var body: some View {
@@ -24,16 +29,30 @@ struct BackUpView: View {
             if let trip = m.trip {
                 TripBar(app: app, trip: trip, buttons: false, tokens: tokens).background(tokens(.surface))
                 Divider().overlay(Rectangle().fill(tokens(.line)))
-                ScrollView {
-                    VStack(alignment: .leading, spacing: Scale.Space.l) {
-                        if let status = m.status {
-                            PageTitle("Back up \(status.name)", tokens)
-                            content(status)
+                ScrollViewReader { scroller in
+                    ScrollView {
+                        VStack(alignment: .leading, spacing: Scale.Space.xl) {
+                            if let status = m.status {
+                                VStack(alignment: .leading, spacing: Scale.Space.l) {
+                                    PageTitle("Back up \(status.name)", tokens)
+                                    content(status)
+                                }
+                                .frame(maxWidth: 760, alignment: .leading)
+                                .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { above = $0 }
+                                .frame(minHeight: keep, alignment: .top)
+                                // Of an added folder only the exports can be backed up, so its photos have no twin.
+                                if status.trip != nil {
+                                    CopyPairs(app: app, m: m, inLibrary: status.folder != nil, tokens: tokens) {
+                                        keep = above
+                                        Task { await m.copyAgain() }
+                                    } reveal: { scroller.scrollTo($0) }
+                                    .id(m.trip)
+                                }
+                            }
                         }
+                        .padding(Scale.Space.xl)
+                        .frame(maxWidth: .infinity, alignment: .leading)
                     }
-                    .frame(maxWidth: 760, alignment: .leading)
-                    .padding(Scale.Space.xl)
-                    .frame(maxWidth: .infinity, alignment: .leading)
                 }
             } else {
                 StateCard(
@@ -46,11 +65,15 @@ struct BackUpView: View {
         .font(.scale(.body))
         .foregroundStyle(tokens(.text))
         .tint(tokens(.accent))
+        .overlayPreferenceValue(SeenPhoto.self) { seen in LargePhoto(app: app, seen: seen, tokens: tokens) }
         .background(tokens(.bg))
         .motion(.standard, value: m.run.phase)
+        .onChange(of: m.run.idle) { if m.run.idle { keep = 0 } }
         .notes(m.run.running, $ran)
         .task { await app.cloud.load() }
         .task(id: m.key) { await m.readPlan() }
+        .task(id: m.copiesKey) { await m.readCopies() }
+        .task(id: FlowModel.Ask(trip: TripStatusReq(folder: m.status?.folder, trip: nil), turn: app.flow.turn)) { await m.readPhotos() }
     }
 
     @ViewBuilder private func content(_ status: TripStatus) -> some View {
@@ -157,7 +180,7 @@ struct BackUpView: View {
                 Button { m.choose(cloud.dest, for: place) } label: { Text(verbatim: cloud.words) }
             }
             Divider()
-            Button("Connect an account…") { app.go(.settings) }
+            Button("Connect an account…") { app.openSettings(.accounts) }
             Button("Other rclone remote…") {
                 if case .remote(let name)? = now { remote = name } else { remote = "" }
                 typing = place
@@ -255,8 +278,9 @@ struct BackUpView: View {
         if !rep.failed.isEmpty {
             AlertLine(
                 tokens: tokens, text: "\(CardModel.plural(rep.failed.count, "file")) could not be backed up:",
-                action: rep.cancelled ? nil : retry("Try again"))
-            FileList(tokens: tokens, lines: rep.failed.map(CardModel.rowText))
+                action: rep.cancelled
+                    ? nil : KitAction(rep.failed.count == 1 ? "Copy it again" : "Copy them again") { Task { await m.copyAgain() } })
+            FileList(tokens: tokens, lines: rep.failed.map { PhotoCopies.reason($0) ?? CardModel.rowText($0) })
         }
         if !rep.cancelled && rep.failed.isEmpty {
             SuccessLine(tokens: tokens, text: "Backed up and checked: \(Self.copied(rep)).", draws: ran)
@@ -271,7 +295,7 @@ struct BackUpView: View {
             .frame(minHeight: KitButton.height)
         }
         HStack(spacing: Scale.Space.l) {
-            Button("See all backups") { app.go(.backups) }.kitButton(.link, tokens)
+            if app.backingUpShown { Button("See all backups") { app.go(.backups) }.kitButton(.link, tokens) }
             Button("Back up again") { m.change() }.kitButton(.link, tokens).help("Go back to the choices")
         }
     }

@@ -18,8 +18,8 @@ What N1 left out is listed in `docs/v2/N1-skipped.md`.
   `crates/cli/src/main.rs`); logs go to the log file.
 - **The core never asks before freeing a card**: the Mac app must show its own confirmation
   ([core-card-backup.md](core-card-backup.md)).
-- Views that Tauri also has follow its layout. Close-ups, Photo notes and the Details tab are Mac only so far. The owner
-  judges each view in the real window, never an agent.
+- Views that Tauri also has follow its layout, except Edit, which follows S15 §3.1. Close-ups, Photo notes and Details
+  are Mac only so far. The owner judges each view in the real window, never an agent.
 
 ## How it fits together
 
@@ -37,7 +37,7 @@ What N1 left out is listed in `docs/v2/N1-skipped.md`.
 | `mac/Sources/RawflowKit/FrameRing.swift` | Reads frames from the shared ring (atomics in `RawflowAtomic`) |
 | `mac/Sources/Rawflow/AppModel.swift`, `Shell.swift` | State above every view (serve client, its one event loop, start-up, job tray) and the window around them |
 | `mac/Sources/Rawflow/AppModel+<View>.swift`, `<View>View.swift` | One pair per view: state and serve calls, then layout (Library, Card, Export, Presets, Settings) |
-| `mac/Sources/Rawflow/EditModel.swift`, `EditModel+*.swift`, `EditView.swift` | The Edit view. `EditModel.swift` holds the state and load, render and commit; each topic is an extension file. The view's parts are their own files (`CanvasView`, `FilmstripView`, `PanelView`, `SectionView`, `PanelRows`, `PanelKeys`, `HistogramPanel`, `HistoryPanel`, `LookPanel`, `Composites`, `CurveEditor`, `CropOverlay`, `RetouchTool`, `MasksTool`, `LevelJoystick`, `CloseUps`, `PhotoNotes`, `DetailsPanel`, `PasteSheet`, `VersionStrip`) |
+| `mac/Sources/Rawflow/EditModel.swift`, `EditModel+*.swift`, `EditView.swift` | The Edit view. `EditModel.swift` holds the state and load, render and commit; each topic is an extension file. The view's parts are their own files (`CanvasView`, `FilmstripView`, `ToolColumn`, `EditBar` (Edit's part of the toolbar), `PanelView`, `SectionView`, `PanelRows`, `PanelKeys`, `HistogramPanel`, `HistoryPanel`, `LookPanel`, `Composites`, `CurveEditor`, `CropOverlay`, `RetouchTool`, `MasksTool`, `LevelJoystick`, `CloseUps`, `PhotoNotes`, `DetailsPanel`, `PasteSheet`) |
 | `mac/Sources/Rawflow/AppModel+Cloud.swift`, `CloudViews.swift` | Cloud accounts and the Google Photos upload after an export (`CloudModel`), shown in Settings, Back up and Export |
 | `mac/Sources/Rawflow/AppModel+Extras.swift`, `ExtrasViews.swift` | Settings › Extras: the optional model downloads (`ExtrasModel`, kept by `AppModel` so a download outlives the view) |
 | `mac/Sources/Rawflow/Chrome.swift` | The one file where glass and material appear (S14 §2.12) |
@@ -54,13 +54,13 @@ What N1 left out is listed in `docs/v2/N1-skipped.md`.
   `preset`); ops live in the `ops` array, so name a field: `geometry.rotate`. A cache key built from the bare op name
   never changes, so its value is fetched once and goes stale without an error. For the crop space use `DocPath.geometryKey`.
 - **Save before undo, redo, reset or restore.** A slider move waits before it is stored, and the core only sees stored
-  edits. `EditModel.history` runs `flush()` first; new whole-edit commands must too.
+  edits. `EditModel.history(step:said:)` runs `flush()` first; new whole-edit commands must too.
 - **A restored library starts every model anew** (`AppModel.forgetLibrary`, then `openUp`). New state in `AppModel` that comes from the
   library must be cleared there; a view that keeps an `EditModel` outside the shell must read `app.edit` in its body.
 - **Check the photo again after an `await`.** The owner may have moved on: compare `self.hash` with the hash you started
   with before applying a reply.
 - **The app needs the macOS 26 SDK (Xcode 26) to build**, though it runs on macOS 15: `Chrome.swift` uses
-  `GlassEffectContainer` behind `#available(macOS 26, *)`, and Xcode 16 fails with "cannot find in scope". In CI
+  `ToolbarSpacer` and the glass button styles behind `#available(macOS 26, *)`, and Xcode 16 fails with "cannot find in scope". In CI
   that means the `macos-26` runner (`release.yml`).
 - **Never pipe `bundle.sh` (`| tail`) before `run-temp.sh`.** The pipe hides a failed build and the old app opens as if it
   were new. Chain them with `&&`.
@@ -69,11 +69,14 @@ What N1 left out is listed in `docs/v2/N1-skipped.md`.
   the app: check the date of `Contents/MacOS/RawflowApp` first.
 - **`run-temp.sh` isolates the library, not the photos.** Edits go to the temp data folder, but Import still copies to the real folder
   shown beside "Into:" (`~/Pictures/rawflow` by default). `mac/build/Rawflow.app` opened directly uses the real library.
+- **A single `Window` scene gets no File menu.** `CommandGroup`s aimed at it never show, and their shortcuts are dead.
+  `CommandMenu("File")` in `RawflowApp.swift` supplies it (it sits after View).
+- **Defaults are in the schema.** Changing a `Default` or `#[serde(default)]` value in the core needs `mac/tools/gen.sh` too, not only a new field.
 
 ## A trip's flow
 
 `FlowModel` (`AppModel+Flow.swift`) keeps the last `library_trip_status` per trip and opens a step; `TripFlow.swift` (kit) turns a
-status into marks and button words; `TripBar` (`KitFlow.swift`) shows it in Library, Edit, Card and Back up.
+status into marks and button words; `TripBar` (`KitFlow.swift`) shows it in Library, Card and Back up.
 
 - **A request with neither folder nor trip means the newest trip**, so with "All folders" open there is no bar.
 - **`flow.changed()` after anything that moves a trip on**, `changedSoon()` for bursts (a status reads the whole trip). Every
@@ -82,6 +85,10 @@ status into marks and button words; `TripBar` (`KitFlow.swift`) shows it in Libr
   sidebar reads the list again when `flow.turn` moved on (`tripsTurn`); set it only through `loadTrips()`, which drops late answers.
 - **Backups reads its list on `flow.turn` too**, so it follows every job and window focus.
 - **`edited` counts auto looks**, so the bar shows no count on Edit until the core is past it.
+- **Backing up and clearing the card are hidden by default** (setting `show_backup`). Ask `app.backingUpShown`, which is also true while one of
+  them runs; `flow.status` and `flow.fresh` then already skip those steps (`TripStatus.withoutBackingUp`). `AppModel.trips` holds the core's own status: pass it through `app.seen`.
+- **The import film** (`ImportReel`, `ImportFilm`) is `card_photos` plus `JobProgress.files`. Only `.checked` and `.already` are drawn clear; `CardPhoto.already` is an estimate. The job's
+  result can arrive before its last news, so nothing is settled at the end.
 - **Card, Free card and Back up act on one trip** (`CardModel.trip`, `BackUpModel.trip`); neither changes it while a job runs. A change of trip clears every choice that deletes (`freeRejects`) and drops a free plan still on its way.
 
 ## Crop tool
@@ -122,15 +129,27 @@ status into marks and button words; `TripBar` (`KitFlow.swift`) shows it in Libr
 - **Adding People without the model must stay blocked.** A photo with a mask that cannot be drawn cannot be exported.
 - **`skippedMasks` covers only the masks the core looked at**: those that change something or are shown.
 
-## Versions strip
+## Auto, quick edit and "Which do you prefer?"
 
-`VersionStrip.swift` draws it, `EditModel` ("MARK: Versions") holds the state and calls, `VersionTabs.swift` the words and the
-place of ⌃1 to ⌃5. Behaviour: S10 §2.7.3; rules: S05 item 18.
+`EditModel+Auto.swift` holds the state, `AutoResults.swift` the buttons, badge and list, `QuickEdit.swift` Library's sliders with
+their model, `PreferSheet.swift` the questions. Behaviour: S15 §3.4, §4 and §2 L3.
+
+- **`autoFix(scope)` corrects, `auto()` picks a look.** Key A (`edit.auto`) is the first; `edit.suggest_look` has no key, so no row in `keys.json`.
+- **The list after Auto is tied to the edits it is true for** (`AutoList.steps`): an undo or redo finds its step, any other change
+  ends it (`autoDocChanged`, on every `docStamp`). It takes the histogram's place, so no slider moves under the pointer.
+- **`rereadPhoto` stays out while `autoEditing` is set.** Auto's own `library_changed` would otherwise look like a change made meanwhile, and Auto would run twice.
+- **Quick edit sends one call at a time** with `replaces`, always counted from the start of the drag; a skipped photo leaves the drag.
+  What must see it saved waits for `quick.settle()`.
+
+## Version menu
+
+`EditBar.swift` draws it (also Photo › Version), `EditModel+Versions.swift` holds the state and calls, `VersionTabs.swift` the
+words and the place of ⌃1 to ⌃5. Behaviour: S15 §3.1; rules: S05 item 18.
 
 - **`library_commit` writes into whichever version is open.** So `versionStep` ends every gesture, flushes, and stops if the
   save failed (`uncommitted`) before the command goes; edits are off meanwhile (`waiting`). A new command that changes the
   whole document outside a batch counts itself in `wholeEdits`, so no version command runs among it.
-- **A slot is not a place.** Slots have gaps after a delete: requests carry the slot; keys, counter and speech use the index.
+- **A slot is not a place.** Slots have gaps after a delete: requests carry the slot; keys use the index.
 - **Undo and redo can open another version**, so state and list are taken together (`take(_:_:)`), which closes an open tool
   without writing when the version changed. An answer asked of one version must check `openVersion?.slot` before it writes.
 - **⌃ keys** are routed only when `keys.json` has them, from any focus but a text field. The Tauri app skips them.

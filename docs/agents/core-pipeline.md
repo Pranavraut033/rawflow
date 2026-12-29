@@ -66,6 +66,9 @@ Edit documents and presets that feed `Params` are in [core-edit-model.md](core-e
 - **A neutral op adds no GPU pass** (S02 §2.3). Keep it that way when adding a control.
 - Preview is "latest request wins": a newer render request for a session supersedes an older one.
 - Export never replaces a file it did not write (exit code 4 in the CLI, see `docs/cli.md`).
+- `export::sample` (the Export page's picture and size) shares `developed`, `exif_block` and `encode_jpeg` with the export, so its JPEG is
+  the exported file byte for byte. Change those, never a copy of them. It keeps one 8-bit picture; `SampleCache::clear` gives it back.
+- Export presets (`export/presets.rs`) are not looks: a name for format, quality, size, location and folder in `local_settings`.
 - Slider maths are rawflow's own formulas. Lens correction follows darktable (GPL-3.0, notice kept).
   Never port code from RapidRAW (AGPL-3.0).
 - **Every full-resolution decode takes a decode permit** (`mem::acquire`, `crates/core/src/mem.rs`):
@@ -105,6 +108,7 @@ Edit documents and presets that feed `Params` are in [core-edit-model.md](core-e
 | `crates/core/src/shaders/preview.wgsl` | The GPU shader |
 | `crates/core/src/local.rs` | Masks: the weight grid of each, and why one is skipped |
 | `crates/core/src/geometry.rs` | Stage 5: `Mapper` and `apply` (one resample, then resize) |
+| `crates/core/src/level.rs` | Straighten by drawn lines: one line, or two to four with vertical and horizontal (S15 §3.5) |
 | `crates/core/src/lens.rs` | Sony distortion knots from the ARW (SubIFD tag 0x7037); `in_use` puts the manual amount over them and is the only source of knots for a mapping |
 | `crates/core/src/lut.rs` | `.cube` parser, tetrahedral interpolation; display-referred input only |
 | `crates/core/src/tiff.rs` | Minimal TIFF walk for ARW tags rawler doesn't expose |

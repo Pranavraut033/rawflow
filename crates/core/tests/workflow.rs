@@ -6,6 +6,7 @@
 
 mod common;
 
+use rawflow_core::auto::{self, AutoPartId, AutoScope};
 use rawflow_core::edit::{
     self, AutoWb, Basic, Curve, Detail, EditDoc, EditError, Effects, Geometry, Grain, Group, Hsl,
     HslAdj, Local, LocalAdjust, LocalMask, MaskPart, MaskRange, MaskShape, Normalize, Nr, Op,
@@ -14,6 +15,7 @@ use rawflow_core::edit::{
 use rawflow_core::library::{
     BatchItem, BatchReport, HistoryEntry, ItemKey, Library, Origin, Progress, StateDoc,
 };
+use rawflow_core::preview::Engine;
 use rawflow_core::workflow::{self, paste};
 use serde_json::{json, Value};
 use std::cell::RefCell;
@@ -622,6 +624,7 @@ fn s05_a17_paste_uses_the_copy_not_the_source() {
     let rep = workflow::paste_batch(
         &r.lib,
         &copy,
+        None,
         &[Group::Light],
         &[key(&b), key(&c)],
         &none,
@@ -725,7 +728,7 @@ fn s05_a39_empty_batch_is_refused() {
     assert_eq!(code(r.lib.commit_batch(&[], Origin::Paste)), "E_ARG");
     assert_eq!(code(r.lib.undo_batch(&[])), "E_ARG");
     let c = no_cancel();
-    let paste = workflow::paste_batch(&r.lib, &d(&[]), &[Group::Light], &[], &none, &c);
+    let paste = workflow::paste_batch(&r.lib, &d(&[]), None, &[Group::Light], &[], &none, &c);
     assert_eq!(code(paste), "E_ARG");
     assert_eq!((r.snapshot(&h), r.count("history")), before);
 }
@@ -1334,6 +1337,7 @@ fn s05_a57_paste_onto_a_newer_document() {
     let one = workflow::paste_batch(
         &r.lib,
         &r.doc(&src),
+        None,
         &[Group::Light],
         &[key(&h)],
         &none,
@@ -1345,6 +1349,7 @@ fn s05_a57_paste_onto_a_newer_document() {
     let rep = workflow::paste_batch(
         &r.lib,
         &r.doc(&src),
+        None,
         &[Group::Light],
         &[key(&h), key(&other)],
         &none,
@@ -1395,8 +1400,16 @@ fn s05_a40_pending_keys_are_hashed_first() {
     assert_eq!(hashes.len(), 3);
     assert_eq!(*steps.borrow(), [(1, 1)], "one step per pending key");
     let doc = d(&[("contrast", "20")]);
-    let rep =
-        workflow::paste_batch(&r.lib, &doc, &[Group::Light], &keys, &none, &no_cancel()).unwrap();
+    let rep = workflow::paste_batch(
+        &r.lib,
+        &doc,
+        None,
+        &[Group::Light],
+        &keys,
+        &none,
+        &no_cancel(),
+    )
+    .unwrap();
     assert_eq!((rep.changed.len(), rep.skipped.len()), (3, 0));
 
     // a pending file that cannot be read is skipped; the other two are committed
@@ -1404,7 +1417,15 @@ fn s05_a40_pending_keys_are_hashed_first() {
     std::fs::set_permissions(&bad, std::fs::Permissions::from_mode(0o000)).unwrap();
     let (c, e) = (r.photo("c.jpg", 5), r.photo("e.jpg", 6));
     let keys = [key(&c), ItemKey::Pending(bad.clone()), key(&e)];
-    let rep = workflow::paste_batch(&r.lib, &doc, &[Group::Light], &keys, &none, &no_cancel());
+    let rep = workflow::paste_batch(
+        &r.lib,
+        &doc,
+        None,
+        &[Group::Light],
+        &keys,
+        &none,
+        &no_cancel(),
+    );
     std::fs::set_permissions(&bad, std::fs::Permissions::from_mode(0o644)).unwrap();
     let rep = rep.unwrap();
     assert_eq!(
@@ -1427,8 +1448,16 @@ fn s05_a50_paste_batch_equals_paste() {
         .map(|h| canon(&paste(&r.doc(h), &source, &[Group::Light])))
         .collect();
     let keys: Vec<ItemKey> = hs[1..].iter().map(|h| key(h)).collect();
-    let rep = workflow::paste_batch(&r.lib, &source, &[Group::Light], &keys, &none, &no_cancel())
-        .unwrap();
+    let rep = workflow::paste_batch(
+        &r.lib,
+        &source,
+        None,
+        &[Group::Light],
+        &keys,
+        &none,
+        &no_cancel(),
+    )
+    .unwrap();
     assert_eq!(rep.changed.len(), 3);
     for (h, w) in hs[1..].iter().zip(&want) {
         assert_eq!(&r.canon(h), w);
@@ -1436,8 +1465,16 @@ fn s05_a50_paste_batch_equals_paste() {
     }
     // with the source itself among the targets it is unchanged
     let keys: Vec<ItemKey> = hs.iter().map(|h| key(h)).collect();
-    let rep = workflow::paste_batch(&r.lib, &source, &[Group::Light], &keys, &none, &no_cancel())
-        .unwrap();
+    let rep = workflow::paste_batch(
+        &r.lib,
+        &source,
+        None,
+        &[Group::Light],
+        &keys,
+        &none,
+        &no_cancel(),
+    )
+    .unwrap();
     assert_eq!(
         rep.unchanged,
         [hs[0].clone(), hs[1].clone(), hs[2].clone(), hs[3].clone()]
@@ -1464,7 +1501,8 @@ fn s05_a52_cancel_before_the_commit_writes_nothing() {
     assert!(rep.cancelled && rep.changed.is_empty() && rep.unchanged.is_empty());
     let flag = AtomicBool::new(false);
     let set = |_: Progress| flag.store(true, Ordering::SeqCst);
-    let rep = workflow::paste_batch(&r.lib, &doc, &[Group::Light], &keys, &set, &flag).unwrap();
+    let rep =
+        workflow::paste_batch(&r.lib, &doc, None, &[Group::Light], &keys, &set, &flag).unwrap();
     assert!(rep.cancelled && rep.changed.is_empty());
     let set_already = AtomicBool::new(true);
     let rep = workflow::apply_preset_batch(&r.lib, "moody-dark@1.0.1", &keys, &none, &set_already)
@@ -1504,4 +1542,191 @@ fn s05_a58_origin_labels() {
         "From shoot Wedding"
     );
     assert_eq!(l("preset", None, Some("Moody"), None), "Preset: Moody");
+}
+
+// ---------- S15: Auto in three sizes, quick edit, paste on many ----------
+
+fn labels(r: &Rig, e: &Engine, hs: &[String]) -> (u32, Vec<String>) {
+    let a = auto::auto_replaces(&r.lib, e, hs, AutoScope::All).unwrap();
+    (a.photos, a.values.into_iter().map(|v| v.label).collect())
+}
+
+#[test]
+fn s15_e5_auto_replaces_a_hand_value_and_undo_brings_it_back() {
+    let r = rig("s15e5");
+    let e = Engine::new(false);
+    let h = r.photo("a.jpg", 1);
+    let one = std::slice::from_ref(&h);
+    assert_eq!(labels(&r, &e, one), (0, vec![]));
+    r.lib
+        .commit(&h, &d(&[]), Origin::Auto, Some("a look"))
+        .unwrap();
+    r.edit(&h, &[("exposure_ev", "-2.75"), ("contrast", "7")]);
+    let by_hand = (1, vec!["Exposure".to_string()]);
+    assert_eq!(labels(&r, &e, one), by_hand);
+
+    let of = |s| auto::auto_replaces(&r.lib, &e, one, s).unwrap().photos;
+    assert_eq!((of(AutoScope::Light), of(AutoScope::Wb)), (1, 0));
+
+    let done = auto::fix(&r.lib, &e, &h, AutoScope::All).unwrap();
+    assert!(done.wrote);
+    assert_eq!(r.hist(&h)[0].origin, "auto");
+    let st = r.lib.state(&h).unwrap();
+    let look = (st.look_source.as_str(), st.reason.as_deref());
+    assert_eq!(look, ("auto", Some("a look")), "the look's reason stays");
+    assert_eq!(labels(&r, &e, one), (0, vec![]), "Auto's own values");
+    let seq = r.cursor(&h);
+    let again = auto::fix(&r.lib, &e, &h, AutoScope::All).unwrap();
+    assert!(!again.wrote && r.cursor(&h) == seq, "twice is once");
+
+    // One part back: the hand value returns, the other parts and the contrast stay, and one undo takes that back.
+    let after = r.canon(&h);
+    let (doc, wrote) = auto::take_back(&r.lib, &h, AutoPartId::Light).unwrap();
+    assert!(wrote);
+    let mut want = r.doc(&h);
+    want.set("exposure_ev", "-2.75").unwrap();
+    assert_eq!(canon(&doc), canon(&want));
+    assert_eq!(labels(&r, &e, one), by_hand);
+    assert!(r.lib.undo(&h).unwrap());
+    assert_eq!(r.canon(&h), after);
+
+    assert!(r.lib.undo(&h).unwrap());
+    assert_eq!(labels(&r, &e, one), by_hand);
+    let e = auto::take_back(&r.lib, &h, AutoPartId::Light).unwrap_err();
+    assert_eq!(e.code(), "E_ARG");
+}
+
+/// Take-back finds the Auto that changed the part last, also when only the look's own correction went off, and never
+/// a suggested look.
+#[test]
+fn s15_e4_take_back_skips_a_suggested_look() {
+    let r = rig("s15e4");
+    let h = r.photo("a.jpg", 1);
+    let (own, auto1) = (d(&[("temp", "40")]), d(&[("temp", "-9")]));
+    let look = d(&[
+        ("temp", "-9"),
+        ("strength", "0.8"),
+        ("normalize.auto_wb", "assist"),
+    ]);
+    let mut auto2 = look.clone();
+    auto2.set("normalize.auto_wb", "off").unwrap();
+    r.lib.commit(&h, &own, Origin::Edit, None).unwrap();
+    r.lib.commit(&h, &auto1, Origin::Auto, None).unwrap();
+    r.lib.commit(&h, &look, Origin::Auto, Some("why")).unwrap();
+    // Only a look since the first Auto: that Auto is the one taken back.
+    let (doc, _) = auto::take_back(&r.lib, &h, AutoPartId::Wb).unwrap();
+    assert!(canon(&doc).contains("\"temp\":40.0"), "{}", canon(&doc));
+    assert!(r.lib.undo(&h).unwrap());
+    r.lib.commit(&h, &auto2, Origin::Auto, None).unwrap();
+    let (doc, _) = auto::take_back(&r.lib, &h, AutoPartId::Wb).unwrap();
+    assert_eq!(canon(&doc), canon(&look));
+}
+
+/// Each version has its own Auto to take back; a copy made after an Auto has that one.
+#[test]
+fn s15_e4_take_back_stays_in_the_open_version() {
+    let r = rig("s15e4v");
+    let h = r.photo("a.jpg", 1);
+    let wb = |v: &str| d(&[("temp", v)]);
+    let has = |doc: &EditDoc, v: &str| canon(doc).contains(&format!("\"temp\":{v}.0"));
+    let back = || auto::take_back(&r.lib, &h, AutoPartId::Wb);
+    r.lib.commit(&h, &wb("40"), Origin::Edit, None).unwrap();
+    r.lib.version_add(&h, None).unwrap();
+    r.lib.commit(&h, &wb("25"), Origin::Edit, None).unwrap();
+    r.lib.version_switch(&h, 1).unwrap();
+    r.lib.commit(&h, &wb("-9"), Origin::Auto, None).unwrap();
+    r.lib.version_switch(&h, 2).unwrap();
+    assert_eq!(back().unwrap_err().code(), "E_ARG");
+    r.lib.version_switch(&h, 1).unwrap();
+    assert!(has(&back().unwrap().0, "40"));
+    assert!(r.lib.undo(&h).unwrap());
+    r.lib.version_add(&h, None).unwrap();
+    assert!(has(&back().unwrap().0, "40"));
+}
+
+#[test]
+fn s15_e7_quick_edit_drag_is_one_undo_and_leaves_others() {
+    let r = rig("s15e7");
+    let hs: Vec<String> = (0..12).map(|i| r.photo(&format!("{i}.jpg"), i)).collect();
+    let other = r.photo("other.jpg", 99);
+    r.edit(&hs[0], &[("exposure_ev", "0.5"), ("rotate", "90")]);
+    let before: Vec<_> = hs.iter().map(|h| r.canon(h)).collect();
+    let untouched = r.snapshot(&other);
+    let keys: Vec<ItemKey> = hs.iter().map(|h| key(h)).collect();
+    let mut last = Vec::new();
+    for ev in [0.1, 0.0, 0.3, 0.2] {
+        let q = edit::QuickEdit {
+            add: true,
+            exposure_ev: Some(ev),
+            temp: Some(ev * 50.0),
+            ..Default::default()
+        };
+        let rep = workflow::quick_batch(&r.lib, &q, &keys, &last).unwrap();
+        assert!(rep.skipped.is_empty(), "{rep:?}");
+        last = rep.changed;
+    }
+    assert_eq!(last.len(), 12);
+    assert!(r
+        .canon(&hs[0])
+        .contains("\"exposure_ev\":0.7,\"temp\":10.0"));
+    assert!(r
+        .canon(&hs[1])
+        .contains("\"exposure_ev\":0.2,\"temp\":10.0"));
+    assert_eq!(r.hist(&hs[1]).len(), 2, "the drag left one step");
+    r.lib.undo_batch(&last).unwrap();
+    assert_eq!(hs.iter().map(|h| r.canon(h)).collect::<Vec<_>>(), before);
+    assert_eq!(r.snapshot(&other), untouched);
+
+    // A drag that ends where it started leaves nothing behind Redo.
+    last = Vec::new();
+    for ev in [0.4, 0.0] {
+        let q = edit::QuickEdit {
+            add: true,
+            exposure_ev: Some(ev),
+            ..Default::default()
+        };
+        last = workflow::quick_batch(&r.lib, &q, &keys, &last)
+            .unwrap()
+            .changed;
+    }
+    assert!(last.is_empty() && !r.lib.redo(&hs[1]).unwrap());
+    assert_eq!(hs.iter().map(|h| r.canon(h)).collect::<Vec<_>>(), before);
+
+    // Auto on the same photos: one batch, one undo.
+    let auto = |stop: bool| {
+        let stop = AtomicBool::new(stop);
+        workflow::auto_fix_batch(&r.lib, AutoScope::All, &keys, &none, &stop).unwrap()
+    };
+    let rep = auto(true);
+    assert!(rep.cancelled && rep.changed.is_empty());
+    let rep = auto(false);
+    assert!(!rep.changed.is_empty() && rep.skipped.is_empty(), "{rep:?}");
+    assert!(auto(false).changed.is_empty(), "twice is once");
+    r.lib.undo_batch(&rep.changed).unwrap();
+    assert_eq!(hs.iter().map(|h| r.canon(h)).collect::<Vec<_>>(), before);
+    assert_eq!(r.snapshot(&other), untouched);
+}
+
+#[test]
+fn s15_e8_default_paste_leaves_crop_and_straighten() {
+    let r = rig("s15e8");
+    let hs: Vec<String> = (0..12).map(|i| r.photo(&format!("{i}.jpg"), i)).collect();
+    let own = [("crop", "0.1,0.1,0.5,0.5"), ("straighten", "3")];
+    r.edit(&hs[0], &own);
+    let src = d(&[
+        ("exposure_ev", "0.4"),
+        ("temp", "9"),
+        ("straighten", "-5"),
+        ("crop", "0,0,0.9,0.9"),
+    ]);
+    let keys: Vec<ItemKey> = hs.iter().map(|h| key(h)).collect();
+    let groups = Group::PASTE_DEFAULT;
+    let rep =
+        workflow::paste_batch(&r.lib, &src, None, &groups, &keys, &none, &no_cancel()).unwrap();
+    assert_eq!(rep.changed.len(), 12);
+    let vals = [("exposure_ev", "0.4"), ("temp", "9")];
+    assert_eq!(r.canon(&hs[0]), canon(&d(&[own, vals].concat())));
+    assert_eq!(r.canon(&hs[11]), canon(&d(&vals)));
+    r.lib.undo_batch(&rep.changed).unwrap();
+    assert_eq!(r.canon(&hs[0]), canon(&d(&own)));
 }

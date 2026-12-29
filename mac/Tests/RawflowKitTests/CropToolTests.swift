@@ -15,7 +15,7 @@ import Testing
 @MainActor
 final class Player {
     var answers: [Command: String] = [
-        .libraryCommit: "true", .libraryHistory: "[]", .libraryGridQuery: "[]",
+        .libraryCommit: "true", .libraryHistoryRows: "[]", .libraryGridQuery: "[]",
         .libraryFolders: "[]",
     ]
     var refused: Set<Command> = []
@@ -97,14 +97,15 @@ private let half = [0.1, 0.1, 0.5, 0.5]
 @Test @MainActor
 func crop_is_kept_by_every_way_out_but_cancel() async throws {
     let (_, model, _) = try await editing()
-    for leave in [model.toggleCropping, model.toggleRetouching, model.togglePicking, model.adjust, model.confirmCrop] {
+    let fineTune = { model.openTool(.fineTune) }
+    for leave in [model.toggleCropping, model.toggleRetouching, model.togglePicking, fineTune, model.confirmCrop] {
         model.doc = .object(["v": .int(2)])
         model.toggleCropping()
         #expect(model.cropping)
         model.cropDraft = half
         leave()
         #expect(!model.cropping && crop(model) == half)
-        model.adjust()
+        fineTune()
         #expect(!model.retouching && !model.picking && crop(model) == half)
         await model.flush()
     }
@@ -117,6 +118,18 @@ func crop_is_kept_by_every_way_out_but_cancel() async throws {
     model.cropDraft = [0, 0, 1, 1]
     model.toggleCropping()
     #expect(DocPath.op(model.doc, "geometry") == nil)
+}
+
+@Test @MainActor
+func open_tool_turns_cropping_on_and_off() async throws {
+    let (_, model, _) = try await editing()
+    #expect(model.panelTab == .fineTune && model.tool == .fineTune, "the panel opens on Fine-tune")
+    model.panelTab = .look
+    model.openTool(.crop)
+    #expect(model.cropping && model.tool == .crop)
+    model.openTool(.fineTune)
+    await until("closed") { !model.cropping }
+    #expect(model.tool == .fineTune)
 }
 
 @Test @MainActor
@@ -509,13 +522,15 @@ func auto_keeps_a_crop_finished_while_it_is_saved() async throws {
 func auto_light_and_noise_keep_a_crop_finished_meanwhile() async throws {
     let cropOp = #"{"geometry":{"crop":[0.1,0.1,0.5,0.5]}}"#
     let (light, noise) = (#"{"basic":{"shadows":10}}"#, #"{"detail":{"nr":{"luma":10}}}"#)
-    for (command, ops, path) in [
-        (Command.editAutoLight, light, "basic.shadows"), (.editAutoNoise, noise, "detail.nr.luma"),
+    let command = Command.editAuto
+    for (scope, ops, path) in [
+        (AutoScope.light, light, "basic.shadows"), (.detail, noise, "detail.nr.luma"),
     ] {
         let (_, model, serve) = try await editing()
         serve.held = [command]
-        serve.answers[command] = #"{"v":2,"ops":[\#(ops)]}"#
-        if command == .editAutoLight { model.autoLight() } else { model.autoNoise() }
+        func fix(_ ops: String) -> String { #"{"doc":{"v":2,"ops":[\#(ops)]},"parts":[],"wrote":true}"# }
+        serve.answers[command] = fix(ops)
+        if scope == .light { model.autoLight() } else { model.autoNoise() }
         await until("asked") { serve.reqs(command).count == 1 }
         model.toggleCropping()
         model.cropDraft = half
@@ -527,12 +542,12 @@ func auto_light_and_noise_keep_a_crop_finished_meanwhile() async throws {
         await serve.letGo(command)
         await until("the crop is sent") { serve.reqs(.libraryCommit).count == 1 }
         #expect(serve.reqs(command).count == 1, "not asked again before the crop is saved")
-        serve.answers[command] = #"{"v":2,"ops":[\#(ops),\#(cropOp)]}"#
+        serve.answers[command] = fix("\(ops),\(cropOp)")
         await serve.letGo(.libraryCommit)
         await until("done") { model.autoEditing == nil }
         #expect(serve.reqs(command).count == 2)
         #expect(try crop(of: try #require(serve.reqs(.libraryCommit).first)) == half)
-        #expect(crop(model) == half && DocPath.get(model.doc, path)?.number == 10, "\(command): \(model.doc.text())")
+        #expect(crop(model) == half && DocPath.get(model.doc, path)?.number == 10, "\(scope): \(model.doc.text())")
     }
 }
 
@@ -598,6 +613,127 @@ func geometry_is_the_crop_tools_and_not_the_panels() async throws {
     #expect(model.cropping && model.reveal == nil)
     model.goTo("geometry.crop")
     #expect(model.cropping)
+}
+
+// MARK: Draw a line and Guided
+
+private func line(_ x0: Double, _ y0: Double, _ x1: Double, _ y1: Double) -> GuideLine {
+    GuideLine(x0: x0, x1: x1, y0: y0, y1: y1)
+}
+
+/// An answer of `preview_level_lines`.
+private func levelled(_ geometry: String, _ lines: [GuideLine], refused: String? = nil) throws -> String {
+    let lines = String(decoding: try JSONEncoder().encode(lines), as: UTF8.self)
+    let why = refused.map { "\"\($0)\"" } ?? "null"
+    return #"{"doc":{"v":2,"ops":[{"geometry":\#(geometry)}]},"lines":\#(lines),"residual_deg":0,"refused":\#(why)}"#
+}
+
+@Test @MainActor
+func draw_a_line_turns_the_photo_and_ends() async throws {
+    let (_, model, serve) = try await editing()
+    model.session = 1
+    model.toggleCropping()
+    model.cropDraft = half
+    model.toggleLevel(.line)
+    serve.answers[.previewLevelLines] = try levelled("{}", [line(0, 0, 1, 1)], refused: "Rotate it first.")
+    model.drawLine(line(0, 0, 1, 1))
+    await until("refused") { model.levelNote == "Rotate it first." }
+    #expect(model.level.mode == .line && model.level.sent == nil && DocPath.op(model.doc, "geometry") == nil)
+
+    serve.answers[.previewLevelLines] = try levelled(#"{"straighten":2.5}"#, [line(0.1, 0.5, 0.9, 0.5)])
+    model.drawLine(line(0.1, 0.5, 0.9, 0.53))
+    await until("turned") { model.level.mode == nil }
+    let req = try #require(serve.reqs(.previewLevelLines).last)
+    #expect(req["uncropped"] == .bool(true))
+    #expect(model.geometryValue("geometry.straighten") == 2.5 && model.cropDraft == half, "the frame never moves")
+    #expect(model.levelNote == nil && model.guides.isEmpty)
+    model.perform("edit.undo")
+    #expect(model.geometryValue("geometry.straighten") == 0 && model.cropDraft == half)
+
+    // A Done that comes before the answer waits for it.
+    model.toggleLevel(.line)
+    model.drawLine(line(0.1, 0.5, 0.9, 0.53))
+    model.confirmCrop()
+    await until("closed") { !model.cropping }
+    await model.flush()
+    let saved = try doc(of: try #require(serve.reqs(.libraryCommit).last))
+    #expect(DocPath.get(saved, "geometry.straighten")?.number == 2.5 && DocPath.get(saved, "geometry.crop") != nil)
+}
+
+@Test @MainActor
+func guided_corrects_from_the_second_line_on() async throws {
+    let (_, model, serve) = try await editing()
+    model.session = 1
+    let (a, b) = (line(0.2, 0.1, 0.25, 0.9), line(0.8, 0.1, 0.75, 0.9))
+    let (upA, upB) = (line(0.2, 0.1, 0.2, 0.9), line(0.8, 0.1, 0.8, 0.9))
+    model.toggleCropping()
+    model.toggleLevel(.guided)
+    model.drawLine(a)
+    #expect(model.guides == [a] && model.crop.settled)
+    serve.answers[.previewLevelLines] = try levelled(#"{"vertical":30}"#, [upA, upB])
+    model.drawLine(b)
+    await until("corrected") { model.geometryValue("geometry.vertical") == 30 }
+    #expect(serve.reqs(.previewLevelLines).count == 1)
+    #expect(model.guides == [upA, upB] && model.level.mode == .guided)
+
+    // Undo takes back the correction with its line, then the first line; Redo brings both back.
+    model.perform("edit.undo")
+    #expect(model.guides == [a] && model.geometryValue("geometry.vertical") == 0)
+    model.endLevel()
+    model.perform("edit.undo")
+    #expect(model.guides.isEmpty && model.level.mode == .guided && !model.canUndoCrop)
+    model.perform("edit.redo")
+    model.perform("edit.redo")
+    #expect(model.guides == [upA, upB] && model.geometryValue("geometry.vertical") == 30)
+
+    // One line left asks nothing, and the photo stays.
+    model.removeGuide()
+    #expect(model.guides == [upA] && model.geometryValue("geometry.vertical") == 30)
+    // A refusal keeps the line and the photo; anything else that bends the photo ends the lines.
+    serve.answers[.previewLevelLines] = try levelled("{}", [upA, b], refused: "Remove a line.")
+    model.drawLine(b)
+    await until("refused") { model.levelNote == "Remove a line." }
+    #expect(model.guides == [upA, b] && model.geometryValue("geometry.vertical") == 30)
+    model.setGeometry("geometry.vertical", to: 10, lo: -100, hi: 100, step: 1)
+    #expect(model.guides.isEmpty && model.levelNote == nil)
+}
+
+@Test @MainActor
+func esc_ends_the_lines_before_the_tool() async throws {
+    let (_, model, serve) = try await editing()
+    model.session = 1
+    model.toggleCropping()
+    model.toggleLevel(.line)
+    serve.held = [.previewLevelLines]
+    serve.answers[.previewLevelLines] = try levelled(#"{"straighten":2.5}"#, [line(0, 0.5, 1, 0.5)])
+    model.drawLine(line(0, 0.5, 1, 0.55))
+    model.perform(KeyRouter.cropCancel)
+    #expect(model.cropping && model.level.mode == nil)
+    await until("asked") { !serve.reqs(.previewLevelLines).isEmpty }
+    await serve.letGo(.previewLevelLines)
+    await until("answered") { model.crop.settled }
+    #expect(DocPath.op(model.doc, "geometry") == nil, "the line was given up")
+
+    // Cancel takes a correction back, and drops one on its way.
+    model.toggleLevel(.line)
+    model.drawLine(line(0, 0.5, 1, 0.55))
+    await until("turned") { model.geometryValue("geometry.straighten") == 2.5 }
+    serve.held = [.previewLevelLines]
+    model.toggleLevel(.line)
+    model.drawLine(line(0, 0.5, 1, 0.6))
+    model.cancelCrop()
+    await serve.letGo(.previewLevelLines)
+    await model.flush()
+    #expect(!model.cropping && DocPath.op(model.doc, "geometry") == nil && model.level.mode == nil)
+}
+
+@Test @MainActor
+func the_parts_of_the_light_cover_it_all_once() {
+    let ranges = CurveRow.parts.indices.map(CurveRow.range)
+    #expect(ranges.first?[0] == 0 && ranges.last?[1] == 1)
+    #expect(zip(ranges, ranges.dropFirst()).allSatisfy { $0[1] == $1[0] })
+    for (i, part) in CurveRow.parts.enumerated() { #expect(CurveRow.part(at: part.x) == i) }
+    #expect(CurveRow.part(at: 0) == 0 && CurveRow.part(at: 1) == 4)
 }
 
 // MARK: Ratings and flags

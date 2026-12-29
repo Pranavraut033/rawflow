@@ -88,6 +88,7 @@ S06 (presets) in `docs/v2/specs/`. Preset schema 2 is defined in `docs/v2/specs/
 | `crates/core/src/edit/local.rs` | The `local` op: mask types, limits, `rounded`, `check` |
 | `crates/core/src/edit/masks.rs` | `local_edit`: every change of the mask list, shapes and strokes |
 | `crates/core/src/edit/fine.rs` | `fine_tune`, `fine_tune_ops`, `FineTune`, `FineField`, `Blend`, `blend_of`, `PHOTO_ONLY` |
+| `crates/core/src/edit/quick.rs` | Quick sliders of Library and "Which do you prefer?" (S15) |
 | `crates/core/src/retouch.rs` | Retouch pixels: heal, clone, red-eye, `suggest_source` |
 | `crates/core/src/text.rs` | Guidance text read from `app/src/text/en.json` |
 | `crates/core/src/look.rs` | v1 editor model and preset JSON v1; `Params` (render input) |

@@ -124,6 +124,9 @@ pub struct TripStatus {
     pub card: Option<TripCard>,
     pub next: TripStep,
     pub also: Option<TripAlso>,
+    /// The same two while backing up and clearing the card are hidden (setting `show_backup`).
+    pub next_without_backup: TripStep,
+    pub also_without_backup: Option<TripAlso>,
 }
 
 /// What `next_step` needs beside the counts.
@@ -173,6 +176,26 @@ fn next_step(s: &TripStatus, seen: Seen) -> (TripStep, Option<TripAlso>) {
         (true, ..) => (TripStep::Export, back_up),
         (_, false, true) => (TripStep::Cull, Some(TripAlso::Edit)),
         _ => (TripStep::Edit, back_up),
+    }
+}
+
+/// The step after backing up and clearing the card, for when those two are hidden.
+fn without_backup(s: &TripStatus) -> (TripStep, Option<TripAlso>) {
+    let done = (
+        TripStep::Done,
+        (!s.exports_dirs.is_empty()).then_some(TripAlso::OpenExports),
+    );
+    match s.next {
+        // Free card also comes before the export, for a trip nobody worked on yet.
+        TripStep::FreeCard if s.exported < s.photos - s.rejects => {
+            if s.culled || s.card.is_none() {
+                (TripStep::Edit, None)
+            } else {
+                (TripStep::Cull, Some(TripAlso::Edit))
+            }
+        }
+        TripStep::BackUp | TripStep::FreeCard => done,
+        next => (next, s.also.filter(|a| *a != TripAlso::BackUp)),
     }
 }
 
@@ -296,6 +319,7 @@ impl Facts {
             Unit::Trip(name) => self.trip(lib, unit, name)?,
         };
         (s.next, s.also) = next_step(&s, seen);
+        (s.next_without_backup, s.also_without_backup) = without_backup(&s);
         Ok(s)
     }
 
@@ -571,6 +595,7 @@ fn edit_files(
             size: text.len() as u64,
             photo: Some(photo),
             src: Some(src),
+            bad: None,
         });
     }
     Ok(out)
@@ -630,6 +655,7 @@ fn raw_files(
                     .and_then(|id| raw.get(id))
                     .map(|h| h.to_string()),
                 src: Some(f.local.clone()),
+                bad: None,
             };
             // SQLite's `datetime` as the library writes times
             let when = when.as_ref().map(|t| format!("{}Z", t.replace(' ', "T")));
@@ -745,6 +771,7 @@ pub fn backup_trips(
                     size,
                     photo: Some(photo),
                     src: Some(src),
+                    bad: None,
                 }),
                 Err(e) => {
                     unread.push(serde_json::json!({ "file": src, "error": e.to_string() }));
@@ -843,6 +870,32 @@ mod tests {
         if let Some(c) = &mut s.card {
             c.freeable = 10;
         }
+    }
+
+    #[test]
+    fn s15_hidden_backup_is_never_the_next_step() {
+        use TripStep::*;
+        let at = |s: &mut TripStatus, next, also| {
+            (s.next, s.also) = (next, also);
+            without_backup(s)
+        };
+        let mut s = trip();
+        // nobody worked on it yet: the photos come first
+        assert_eq!(at(&mut s, FreeCard, None), (Cull, Some(TripAlso::Edit)));
+        s.culled = true;
+        assert_eq!(at(&mut s, FreeCard, None), (Edit, None));
+        // every other step is the same, without the backup beside it
+        let also = Some(TripAlso::BackUp);
+        assert_eq!(at(&mut s, Export, also), (Export, None));
+        export(&mut s, 10);
+        for next in [BackUp, FreeCard] {
+            assert_eq!(at(&mut s, next, None), (Done, None));
+        }
+        s.exports_dirs = vec!["out".into()];
+        assert_eq!(
+            at(&mut s, BackUp, None),
+            (Done, Some(TripAlso::OpenExports))
+        );
     }
 
     /// Every row of the S13 §3.8 table.

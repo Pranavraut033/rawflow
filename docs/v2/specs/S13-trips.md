@@ -185,7 +185,7 @@ freed". Cards freed before this note existed read as not freed.
    path is the source file, that file fails. A file with other content is never replaced, except the damaged copy of the same photo
    (§3.10): a video whose name is taken goes beside it as `<stem>-<8 hex>.<ext>`, a photo fails.
 2. **edits**: one JSON per photo that has an edit, a rating, a flag or info, in `<dest>/<trip>/edits/<name>-<12 hex of
-   its BLAKE3>.json`: `{ schema: 1, photo, name, rating, flag, info, doc, versions }`, documents as the library stores them.
+   its BLAKE3>.json`: `{ schema: 1, photo, name, rating, flag, info, doc, versions, named? }` (`named`: the named History steps, `[{ name, at, doc }]`, absent when there are none), documents as the library stores them.
 3. **exports**: the exported files that are still there, in `<exports dest>/<trip>/exports/`. `exports_dest` None = `dest`.
    The local setting `backup_dest_exports` keeps the last choice for the front end to preselect.
 
@@ -217,7 +217,7 @@ next backup copies it again (to a folder; on a remote rclone replaces a file who
 `backup::restore_plan(run, target)` lists and saves the plan (`plans/<id>.restore.json`); it refuses a target inside the
 backup and a backup folder that is not there. `restore_apply(plan_id)` copies RAWs to `<target>/<trip>/` (videos in
 `videos/`, edits in `edits/`) and exports to `<target>/Exports/<trip>/`, checks each by BLAKE3 before it gets its name,
-adds the folder to the library, then puts a backed-up edit (document, versions) on a photo that has no edit and no
+adds the folder to the library, then puts a backed-up edit (document, versions, named steps) on a photo that has no edit and no
 versions. A rating, flag or info goes only where the photo has none. An edit whose photo is neither in the backup nor in the
 library (a reject, by default) counts in `edits_no_photo` and is no failure. A plan or run log with a path that leaves its folder is refused. An existing file is never overwritten: the same content
 counts as `already_there`, other content is a failure. The backup is only read. Failures are per file; applying the same

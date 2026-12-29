@@ -7,7 +7,7 @@ mod common;
 
 use rawflow_core::backup::{self, Dest, Opts};
 use rawflow_core::freecard;
-use rawflow_core::library::Progress;
+use rawflow_core::library::{FileState, FileStep, Progress};
 use rawflow_core::{cull, shoot, trips};
 use std::cell::RefCell;
 use std::path::{Path, PathBuf};
@@ -1148,4 +1148,56 @@ fn cull_suggest_cancelled_before_start_stores_nothing() {
     assert!(r.cancelled);
     assert_eq!((r.measured, r.failed.len()), (0, 0));
     assert!(ix.all().unwrap().iter().all(|p| p.suggestion.is_none()));
+}
+
+/// S15-E9: a photo is `Checked` only when its copy is in place under its name, never when it is only written.
+#[test]
+fn s15_e9_a_photo_is_checked_only_after_its_copy_was_read_back() {
+    let e = env("s15-steps");
+    let card = fake_card(&e.root);
+    let trip = shoot::cache_dir().join("t");
+    let steps = RefCell::new(Vec::<(String, FileState)>::new());
+    let run = || {
+        let hear = |s: FileStep, _: u64, total: u64| {
+            let name = s.path.file_name().unwrap().to_string_lossy().into_owned();
+            assert_eq!(total, 3);
+            match s.state {
+                FileState::Copied => assert!(!trip.join(&name).exists(), "{name} not checked yet"),
+                FileState::Checked => {
+                    let (a, b) = (std::fs::read(&s.path), std::fs::read(trip.join(&name)));
+                    assert_eq!(a.unwrap(), b.unwrap());
+                    if name == "DSC00001.ARW" {
+                        assert!(trip.join("DSC00001.JPG").exists(), "with its camera JPEG");
+                    }
+                }
+                _ => {}
+            }
+            steps.borrow_mut().push((name, s.state));
+        };
+        shoot::import_steps(&card, "t", &|_| {}, &hear, &AtomicBool::new(false)).unwrap();
+        steps.take()
+    };
+    let [one, two, three] = ["DSC00001.ARW", "DSC00002.ARW", "DSC00003.ARW"].map(String::from);
+    use FileState::*;
+    let both = |n: &String| [(n.clone(), Copied), (n.clone(), Checked)];
+    assert_eq!(run(), [both(&one), both(&two), both(&three)].concat());
+    // again, with one working copy gone: only that one is copied and checked
+    std::fs::remove_file(trip.join(&two)).unwrap();
+    assert_eq!(
+        run(),
+        [
+            vec![(one, Already)],
+            both(&two).to_vec(),
+            vec![(three.clone(), Already)]
+        ]
+        .concat()
+    );
+    // a camera JPEG that another file keeps out of the trip: the photo is not reported as safely there
+    std::fs::write(trip.join("DSC00003.JPG"), b"another file").unwrap();
+    let raw = std::fs::read_dir(card.join("DCIM")).unwrap();
+    let dir = raw
+        .map(|d| d.unwrap().path())
+        .find(|d| d.join(&three).exists());
+    std::fs::write(dir.unwrap().join("DSC00003.JPG"), b"camera jpeg").unwrap();
+    assert_eq!(run().last(), Some(&(three, Failed)));
 }

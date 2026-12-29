@@ -29,12 +29,13 @@ struct CardView: View {
             VStack(spacing: 0) {
                 ScrollView {
                     pane(m)
-                        .frame(maxWidth: m.step == .cull ? .infinity : 760, alignment: .leading)
+                        .frame(maxWidth: step(m) == .free ? 760 : .infinity, alignment: .leading)
                         .padding(Scale.Space.xl)
                         .frame(maxWidth: .infinity, alignment: .leading)
                 }
-                .id(m.step)
+                .id(step(m))
                 .transition(startedByPointer ? policy.fadeIn : .identity)
+                if step(m) == .import, ImportBar.shows(m) { ImportBar(m: m, tokens: tokens) }
             }
             // The saved card is looked for before a step is shown, so the view does not jump from Import to a later one.
             .loading(m.restoring, label: "Looking for the last card…") {
@@ -53,7 +54,7 @@ struct CardView: View {
     private func header(_ m: CardModel) -> some View {
         VStack(spacing: 0) {
             HStack(spacing: Scale.Space.m) {
-                PageTitle("Card", tokens)
+                PageTitle(step(m) == .import ? "Import" : "Card", tokens)
                 tripMenu(m)
                 Spacer()
                 if m.restored, let src = m.src {
@@ -98,11 +99,16 @@ struct CardView: View {
         }
     }
 
+    /// The open step; clearing the card only where it is shown, or while its result is to be read.
+    private func step(_ m: CardModel) -> CardStep {
+        m.step == .free && !app.backingUpShown && m.freeRun.idle ? .cull : m.step
+    }
+
     /// The bar has the main button once the pane has none: not while a card is being read or copied, nor for the step
     /// that is open.
     private func leadsOn(_ m: CardModel) -> Bool {
         let next = m.tripRef.flatMap(app.flow.status)?.next
-        switch m.step {
+        switch step(m) {
         case .import: return m.importRun.value.map { r in !r.report.cancelled && r.trips.contains { $0.folder != nil } } ?? false
         case .cull: return next != .cull && !m.reviewing
         case .free: return next != .freeCard
@@ -110,7 +116,7 @@ struct CardView: View {
     }
 
     @ViewBuilder private func pane(_ m: CardModel) -> some View {
-        switch m.step {
+        switch step(m) {
         case .import: ImportPane(m: m, app: app, tokens: tokens)
         case .cull: CullPane(m: m, app: app, tokens: tokens)
         case .free: FreePane(m: m, app: app, tokens: tokens)
@@ -128,6 +134,40 @@ private struct ImportPane: View {
     @Environment(\.uiPolicy) private var policy
 
     var body: some View {
+        VStack(alignment: .leading, spacing: Scale.Space.l) {
+            // How the copying goes, and how it ended, stand above the film; the trips to name stand below it.
+            if !m.importRun.idle { words.frame(maxWidth: .infinity) }
+            // Outside the words' cases, so it stays as it is when the copying ends.
+            if shows, let film = m.film {
+                Group {
+                    if !film.reel.frames.isEmpty {
+                        ImportScene(film: film, style: app.importStyle, running: m.importRun.running, tokens: tokens)
+                    } else if let why = film.failed {
+                        AlertLine(
+                            tokens: tokens, kind: .warning, text: "The photos cannot be shown here. \(why)",
+                            action: KitAction("Try again") { Task { await film.read() } })
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .loading(film.reading, label: "Reading the card's photos…") { ImportSkeleton(tokens: tokens) }
+                .id(ObjectIdentifier(film))
+            }
+            Group {
+                if m.importRun.idle { words }
+                if let res = m.importRun.value {
+                    ImportedTrips(m: m, res: res, backingUp: app.backingUpShown, tokens: tokens).frame(maxWidth: 760, alignment: .leading)
+                }
+            }
+            .frame(maxWidth: .infinity)
+        }
+        .motion(.standard, value: m.importRun.phase)
+        .notes(m.importRun.running, $ran)
+    }
+
+    /// The film is there from the plan on: the same one is then filled by the import.
+    private var shows: Bool { !m.importRun.idle || m.importPlan.value != nil && !m.rows.isEmpty && m.copies }
+
+    private var words: some View {
         VStack(alignment: .leading, spacing: Scale.Space.m) {
             switch m.importRun {
             case .idle:
@@ -160,8 +200,8 @@ private struct ImportPane: View {
                 .transition(policy.fadeIn)
             }
         }
-        .motion(.standard, value: m.importRun.phase)
-        .notes(m.importRun.running, $ran)
+        // As high as the progress, so the film stays where it is when the result takes its place.
+        .frame(maxWidth: 760, minHeight: m.importRun.idle ? nil : 104, alignment: .topLeading)
     }
 
     /// By id, not by place: a merged row is still drawn while it fades out, when its place may be past the end.
@@ -247,34 +287,48 @@ private struct ImportPane: View {
         }
         .overlay { RoundedRectangle(cornerRadius: Scale.Radius.medium).strokeBorder(tokens(.line)) }
         .onChange(of: m.rows) { Task { await m.refreshRows() } }
-        HStack(spacing: Scale.Space.s) {
-            Text(verbatim: "Into: \(m.root)").lineLimit(1).truncationMode(.middle).help(m.root)
-            Button("Change…") { m.changeRoot() }.kitButton(.secondary, tokens)
+        if let text = m.rowsError {
+            AlertLine(
+                tokens: tokens, text: text, action: KitAction("Try again") { Task { await m.refreshRows() } })
         }
-        HStack(spacing: Scale.Space.s) {
-            let n = m.rows.filter(\.include).count
-            Button { Task { await m.importSelected() } } label: {
-                Text(verbatim: "Import \(CardModel.plural(n, "trip"))").monospacedDigit()
-            }
-            .kitButton(.primary, tokens, busy: m.importing)
-            .disabled(m.problem != nil || m.merging != nil)
-            chooseAnother.disabled(m.importing)
-        }
-        // Always a line high, so a problem that comes and goes while a name is typed moves nothing.
-        VStack(alignment: .leading, spacing: Scale.Space.s) {
-            if let problem = m.problem {
-                if problem.alert {
-                    AlertLine(tokens: tokens, text: problem.text)
-                } else {
-                    Text(verbatim: problem.text).muted(tokens)
+    }
+}
+
+/// Where the copies go and the button that starts, always in sight below the film and the trips.
+private struct ImportBar: View {
+    @Bindable var m: CardModel
+    let tokens: Tokens
+
+    static func shows(_ m: CardModel) -> Bool {
+        m.importRun.idle && m.importPlan.value != nil && !m.rows.isEmpty && m.copies
+    }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            Divider().overlay(Rectangle().fill(tokens(.line)))
+            HStack(spacing: Scale.Space.s) {
+                Text(verbatim: "Into: \(m.root)").lineLimit(1).truncationMode(.middle).help(m.root)
+                Button("Change…") { m.changeRoot() }.kitButton(.secondary, tokens)
+                Spacer(minLength: Scale.Space.m)
+                if let problem = m.problem {
+                    if problem.alert {
+                        AlertLine(tokens: tokens, text: problem.text)
+                    } else {
+                        Text(verbatim: problem.text).muted(tokens)
+                    }
                 }
+                Button("Choose another folder…") { m.chooseCard() }.kitButton(.secondary, tokens).disabled(m.importing)
+                let n = m.rows.filter(\.include).count
+                Button { Task { await m.importSelected() } } label: {
+                    Text(verbatim: "Import \(CardModel.plural(n, "trip"))").monospacedDigit()
+                }
+                .kitButton(.primary, tokens, busy: m.importing)
+                .disabled(m.problem != nil || m.merging != nil)
             }
-            if let text = m.rowsError {
-                AlertLine(
-                    tokens: tokens, text: text, action: KitAction("Try again") { Task { await m.refreshRows() } })
-            }
+            .padding(.horizontal, Scale.Space.xl)
+            .padding(.vertical, Scale.Space.s)
         }
-        .frame(minHeight: KitButton.height, alignment: .leading)
+        .background(tokens(.surface))
     }
 }
 
@@ -371,17 +425,34 @@ private struct ImportResult: View {
             } else {
                 SuccessLine(tokens: tokens, text: "Imported \(CardModel.plural(rep.trips.count, "trip")).", draws: draws)
             }
-            if let a = res.auto {
+            if let a = res.auto, a.decided + a.failed > 0 {
                 Text(verbatim: "Auto look: \(CardModel.plural(a.decided, "photo"))" + (a.failed > 0 ? ", \(a.failed) failed" : ""))
                     .muted(tokens)
             }
             if let text = CardModel.leftOutText(rep.leftOut) { AlertLine(tokens: tokens, kind: .warning, text: text) }
-            ForEach(rep.trips, id: \.name) { trip($0) }
+            let left = rep.trips.reduce(0) { $0 + $1.report.conflicts.count }
+            if left > 0 {
+                AlertLine(tokens: tokens, kind: .warning, text: "\(CardModel.plural(left, "file")) \(left == 1 ? "was" : "were") not imported. The names are below the photos.")
+            }
             if rep.cancelled, let sent = m.sent {
                 Button("Import again") { Task { await m.copy(sent) } }.kitButton(.primary, tokens)
             } else if nothingNew {
                 Button("Choose another folder…") { m.chooseCard() }.kitButton(.primary, tokens)
             }
+        }
+    }
+}
+
+/// What came of each trip.
+private struct ImportedTrips: View {
+    let m: CardModel
+    let res: TripsImportResult
+    let backingUp: Bool
+    let tokens: Tokens
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: Scale.Space.m) {
+            ForEach(res.report.trips, id: \.name) { trip($0) }
         }
     }
 
@@ -406,7 +477,7 @@ private struct ImportResult: View {
                 NoticeLine(.info, "Stopped after \(CardModel.plural(r.imported, "photo")); importing again copies the rest.", tokens)
             }
             if r.videos > 0 {
-                PlanLine(tokens: tokens, name: "Videos", value: "\(r.videos) (counted; copied only when you back up with videos)")
+                PlanLine(tokens: tokens, name: "Videos", value: "\(r.videos) (counted, \(backingUp ? "copied only when you back up with videos" : "not copied"))")
             }
             if !r.conflicts.isEmpty {
                 let one = r.conflicts.count == 1

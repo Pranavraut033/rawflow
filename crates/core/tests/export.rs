@@ -85,7 +85,7 @@ fn p1_default_settings() {
             90,
             Resize::Original,
             "{name}",
-            MetadataMode::All,
+            MetadataMode::NoGps,
             Scope::Pending
         )
     );
@@ -307,7 +307,7 @@ fn p1_scope_overwrite_and_skip_codes() {
         height: 3,
         quality: 90,
         bytes: 10,
-        metadata: MetadataMode::All,
+        metadata: MetadataMode::NoGps,
         enlarge: None,
         format_v: 1,
         file_hash: blake3::hash(b"jpeg bytes").to_hex().to_string(),
@@ -893,7 +893,7 @@ fn s08_a1_defaults_and_default_jobs() {
             90,
             Resize::Original,
             "{name}",
-            MetadataMode::All,
+            MetadataMode::NoGps,
             Scope::Pending
         )
     );
@@ -1628,6 +1628,7 @@ fn s08_a13_a14_a15_a36_metadata_modes() {
         (b, t)
     };
     // All
+    s.metadata = MetadataMode::All;
     export(&lib, ks, &s);
     let (_, t) = blocks(&out);
     let m = exif::read(&out).unwrap();
@@ -2224,4 +2225,178 @@ fn fix2_prepare_dest_creates_for_a_run_and_only_reports_for_a_plan() {
         code(plan_preview(&lib, keys, &settings(&photos.join("A.ARW")))),
         "E_EXPORT_DEST"
     );
+}
+
+// ---- S15: export presets, the sample, what became of each file ----
+
+fn edited(s: &ExportSettings, f: impl Fn(&mut ExportSettings)) -> ExportSettings {
+    let mut s = s.clone();
+    f(&mut s);
+    s
+}
+
+#[test]
+fn s15_e18_a_preset_sets_every_choice_and_is_never_overwritten() {
+    let (lib, _, dest) = fresh("s15-presets");
+    let p = export_presets(&lib).unwrap();
+    let names: Vec<&str> = p.presets.iter().map(|p| p.name.as_str()).collect();
+    assert_eq!(names, ["Full size", "Messages", "Print"]);
+    assert_eq!(p.current.as_deref(), Some("Full size"));
+
+    // location was taken out and a folder chosen: a built-in preset leaves both alone
+    let no_gps = edited(&settings(&dest), |s| s.metadata = MetadataMode::NoGps);
+    lib.set_setting(Setting::ExportSettings(no_gps)).unwrap();
+    lib.set_local_setting("export_dest", &serde_json::json!(dest))
+        .unwrap();
+    preset_use(&lib, "messages").unwrap();
+    let p = export_presets(&lib).unwrap();
+    assert_eq!(p.current.as_deref(), Some("Messages"));
+    let used = p.settings;
+    assert_eq!((used.quality, used.resize), (80, Resize::LongEdge(2048)));
+    assert_eq!((used.metadata, &used.dest), (MetadataMode::NoGps, &dest));
+
+    // a change of the choices changes no preset
+    let changed = edited(&used, |s| s.quality = 70);
+    lib.set_setting(Setting::ExportSettings(changed.clone()))
+        .unwrap();
+    let p = export_presets(&lib).unwrap();
+    assert_eq!(
+        (p.current, p.changed_from.as_deref()),
+        (None, Some("Messages"))
+    );
+    assert_eq!(p.presets[1].quality, 80);
+
+    // names: taken (also a built-in's, without case), empty, too long
+    for name in ["PRINT", " messages ", "", "  ", &"x".repeat(41), "a\nb"] {
+        let e = preset_save(&lib, name, &changed).unwrap_err();
+        assert_eq!(e.code(), "E_EXPORT_SETTING", "{name:?}");
+    }
+    preset_save(&lib, " Oma ", &changed).unwrap();
+    assert!(preset_save(&lib, "oma", &used).is_err());
+    let p = export_presets(&lib).unwrap();
+    assert_eq!(p.current.as_deref(), Some("Oma"));
+    assert_eq!(p.presets.len(), 4);
+
+    // an own preset sets location and folder too, and gives what the app then has
+    let other = dest.parent().unwrap().join("other");
+    preset_use(&lib, "Full size").unwrap();
+    let elsewhere = edited(&used, |s| {
+        s.dest = other.clone();
+        s.metadata = MetadataMode::All;
+        s.name = "{date}".into();
+    });
+    lib.set_setting(Setting::ExportSettings(elsewhere)).unwrap();
+    lib.set_local_setting("export_dest", &serde_json::json!(other))
+        .unwrap();
+    let cli = preset_settings(&lib, "Oma").unwrap();
+    preset_use(&lib, "Oma").unwrap();
+    assert_eq!(cli, export_presets(&lib).unwrap().settings);
+    assert_eq!((cli.metadata, &cli.dest), (MetadataMode::NoGps, &dest));
+    assert_eq!(cli.name, "{date}", "the file names are not the preset's");
+
+    // removing
+    assert!(preset_remove(&lib, "Print").is_err());
+    assert!(preset_remove(&lib, "nobody").is_err());
+    preset_remove(&lib, "OMA").unwrap();
+    let p = export_presets(&lib).unwrap();
+    assert_eq!((p.presets.len(), p.changed_from), (3, None));
+}
+
+#[test]
+fn s15_e18_a_list_that_cannot_be_read_is_not_saved_over() {
+    let (lib, _, dest) = fresh("s15-unread");
+    let db = rusqlite::Connection::open(lib.dir().join("library.db")).unwrap();
+    let text = r#"[{"name":"New","format":"webp"}]"#;
+    db.execute(
+        "INSERT INTO local_settings(key, value) VALUES('export_presets', ?1)",
+        [text],
+    )
+    .unwrap();
+    assert!(preset_save(&lib, "Mine", &settings(&dest)).is_err());
+    let now: String = db
+        .query_row(
+            "SELECT value FROM local_settings WHERE key = 'export_presets'",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(now, text);
+}
+
+#[test]
+fn s15_e18_the_sample_is_the_exported_file_and_the_estimate_counts_pixels() {
+    let (lib, photos, dest) = fresh("s15-sample");
+    let a = png_photo(&lib, &photos.join("A.png"), 900, 600, 1);
+    let b = png_photo(&lib, &photos.join("B.png"), 450, 300, 2);
+    edit_exposure(&lib, &a, "0.4");
+    let cache = SampleCache::default();
+    let all = [a.clone(), b];
+    for (resize, quality) in [
+        (Resize::LongEdge(300), 80),
+        (Resize::LongEdge(300), 30), // the held picture, encoded again
+        (Resize::Original, 90),
+    ] {
+        let s = edited(&settings(&dest), |s| {
+            (s.resize, s.quality, s.scope) = (resize, quality, Scope::All);
+        });
+        export(&lib, std::slice::from_ref(&a), &s);
+        let file = std::fs::read(dest.join("A.jpg")).unwrap();
+        let r = sample(&lib, &cache, &a, &all, &s).unwrap();
+        let p = r.picture.unwrap();
+        assert_eq!(
+            std::fs::read(&p.path).unwrap(),
+            file,
+            "{resize:?} {quality}"
+        );
+        assert_eq!((p.bytes, r.files), (file.len() as u64, 2));
+    }
+    // a TIFF: its own size, and a JPEG to look at
+    let s = edited(&settings(&dest), |s| s.format = ExportFormat::Tiff16);
+    export(&lib, std::slice::from_ref(&a), &s);
+    let r = sample(&lib, &cache, &a, &all, &s).unwrap();
+    let p = r.picture.unwrap();
+    let tif = std::fs::metadata(dest.join("A.tif")).unwrap().len();
+    assert_eq!((p.bytes, dims(&p.path)), (tif, (900, 600)));
+    // B has a quarter of A's pixels
+    assert_eq!(p.estimated_bytes, (tif as f64 * 1.25).round() as u64);
+
+    // a photo that cannot be exported says why
+    std::fs::remove_file(photos.join("A.png")).unwrap();
+    let r = sample(&lib, &cache, &a, &all, &s).unwrap();
+    assert_eq!(r.picture, None);
+    assert_eq!(r.problem.as_deref(), Some("E_EXPORT_OFFLINE"));
+    assert_eq!(export_presets(&lib).unwrap().recent_dests, [dest]);
+}
+
+#[test]
+fn s15_e10_each_file_is_reported_after_it_was_written_or_failed() {
+    let (lib, photos, dest) = fresh("s15-steps");
+    let a = png_photo(&lib, &photos.join("A.png"), 40, 30, 1);
+    let b = png_photo(&lib, &photos.join("B.png"), 40, 30, 2);
+    let p = plan(&lib, &[a.clone(), b.clone()], &settings(&dest)).unwrap();
+    std::fs::remove_file(photos.join("B.png")).unwrap();
+    let steps = std::cell::RefCell::new(Vec::new());
+    let hear = |s: FileStep, _: u64, total: u64| {
+        assert_eq!(total, 2);
+        if s.state == FileState::Written {
+            assert!(dest.join("A.jpg").is_file());
+        }
+        steps
+            .borrow_mut()
+            .push((s.hash.unwrap(), s.state, s.reason));
+    };
+    let r = run_steps(&lib, &p, None, &never, &hear, &AtomicBool::new(false)).unwrap();
+    let mut got = steps.take();
+    got.sort_by_key(|s| s.0 == hex(&b));
+    let code = r.failed[0].1.clone();
+    assert_eq!(
+        got,
+        [
+            (hex(&a).to_string(), FileState::Written, None),
+            (hex(&b).to_string(), FileState::Failed, Some(code)),
+        ]
+    );
+    // the same plan again: nothing is written, and nothing is said to be
+    run_steps(&lib, &p, None, &never, &hear, &AtomicBool::new(false)).unwrap();
+    assert!(steps.take().iter().any(|s| s.1 == FileState::Unchanged));
 }

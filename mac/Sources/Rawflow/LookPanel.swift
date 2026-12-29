@@ -191,7 +191,7 @@ private struct PresetCard: View {
             }
         }
         .help(ok ? "\(entry.name) · right-click for favourites" : "This preset cannot be used.")
-        .onHover { model.hover(ok && $0 ? entry.id : nil) }
+        .onHover { model.hover(ok && $0 ? .look(entry.id) : nil) }
         .onChange(of: image) { _, new in
             // The model drops the images on every photo switch: the old one stays until the new one is drawn.
             guard let new else { return }
@@ -285,7 +285,7 @@ private struct PresetInfo: View {
     }
 }
 
-/// The Look tab under `PinnedLook`: Auto with its reason, the copied edits, the presets, then Save / Share / Import.
+/// The Look tab under `PinnedLook`: "Suggest a look" with its reason, the copied edits, the presets, then Save / Share / Import.
 struct LookPanel: View {
     @Bindable var model: EditModel
     let tokens: Tokens
@@ -345,7 +345,7 @@ struct LookPanel: View {
 
     private var autoText: String {
         if autoStage != .hidden { return "Picking a look…" }
-        return model.autoReason ?? "Pick a look for this photo and say why."
+        return model.autoReason ?? "Picks one for this photo and says why."
     }
 
     private var auto: some View {
@@ -357,7 +357,7 @@ struct LookPanel: View {
                 Image(systemName: "sparkles").opacity(autoStage == .hidden ? 1 : 0)
                     .overlay { if autoStage != .hidden { BusyMark() } }
                 VStack(alignment: .leading, spacing: Scale.Space.xs) {
-                    Text("Auto").bold()
+                    Text("Suggest a look").bold()
                     // The core's own sentence: the preset, why, then the lens and ISO.
                     Text(verbatim: autoText)
                         .font(.scale(.caption)).foregroundStyle(tokens(.muted))
@@ -372,7 +372,7 @@ struct LookPanel: View {
         .ringButton(tokens, cornerRadius: Scale.Radius.medium)
         .loadStage(model.autoBusy, $autoStage)
         .clickLapses($autoClicked, photo: model.current?.key)
-        .help(Text(verbatim: model.autoReason.map { "Auto (A): \($0)" } ?? "Auto (A)"))
+        .help(Text(verbatim: model.autoReason ?? "Pick a look for this photo"))
     }
 
     private var actions: some View {
