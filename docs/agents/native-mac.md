@@ -64,6 +64,11 @@ What N1 left out is listed in `docs/v2/N1-skipped.md`.
   that means the `macos-26` runner (`release.yml`).
 - **Never pipe `bundle.sh` (`| tail`) before `run-temp.sh`.** The pipe hides a failed build and the old app opens as if it
   were new. Chain them with `&&`.
+- **A merge does not update the app.** `mac/build/Rawflow.app` is ignored by git and stays as old as its last `bundle.sh`. After
+  merging Mac work into `main`, run `mac/scripts/bundle.sh` there before saying the feature is in the app. A new tool "missing" from
+  the app: check the date of `Contents/MacOS/RawflowApp` first.
+- **`run-temp.sh` isolates the library, not the photos.** Edits go to the temp data folder, but Import still copies to the real folder
+  shown beside "Into:" (`~/Pictures/rawflow` by default). `mac/build/Rawflow.app` opened directly uses the real library.
 
 ## A trip's flow
 
