@@ -496,6 +496,30 @@
     "kind": "quick"
   },
   {
+    "name": "edit_auto",
+    "kind": "quick"
+  },
+  {
+    "name": "edit_auto_take_back",
+    "kind": "quick"
+  },
+  {
+    "name": "edit_auto_replaces",
+    "kind": "quick"
+  },
+  {
+    "name": "edit_auto_batch",
+    "kind": "job"
+  },
+  {
+    "name": "edit_quick_batch",
+    "kind": "quick"
+  },
+  {
+    "name": "edit_prefer_pair",
+    "kind": "quick"
+  },
+  {
     "name": "subject_model_available",
     "kind": "quick"
   },

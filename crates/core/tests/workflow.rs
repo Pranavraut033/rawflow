@@ -6,6 +6,7 @@
 
 mod common;
 
+use rawflow_core::auto::{self, AutoPartId, AutoScope};
 use rawflow_core::edit::{
     self, AutoWb, Basic, Curve, Detail, EditDoc, EditError, Effects, Geometry, Grain, Group, Hsl,
     HslAdj, Local, LocalAdjust, LocalMask, MaskPart, MaskRange, MaskShape, Normalize, Nr, Op,
@@ -14,6 +15,7 @@ use rawflow_core::edit::{
 use rawflow_core::library::{
     BatchItem, BatchReport, HistoryEntry, ItemKey, Library, Origin, Progress, StateDoc,
 };
+use rawflow_core::preview::Engine;
 use rawflow_core::workflow::{self, paste};
 use serde_json::{json, Value};
 use std::cell::RefCell;
@@ -1504,4 +1506,124 @@ fn s05_a58_origin_labels() {
         "From shoot Wedding"
     );
     assert_eq!(l("preset", None, Some("Moody"), None), "Preset: Moody");
+}
+
+// ---------- S15: Auto in three sizes, quick edit, paste on many ----------
+
+fn labels(r: &Rig, e: &Engine, hs: &[String]) -> (u32, Vec<String>) {
+    let a = auto::auto_replaces(&r.lib, e, hs).unwrap();
+    (a.photos, a.values.into_iter().map(|v| v.label).collect())
+}
+
+#[test]
+fn s15_e5_auto_replaces_a_hand_value_and_undo_brings_it_back() {
+    let r = rig("s15e5");
+    let e = Engine::new(false);
+    let h = r.photo("a.jpg", 1);
+    let one = std::slice::from_ref(&h);
+    assert_eq!(labels(&r, &e, one), (0, vec![]));
+    r.lib
+        .commit(&h, &d(&[]), Origin::Auto, Some("a look"))
+        .unwrap();
+    r.edit(&h, &[("exposure_ev", "-2.75"), ("contrast", "7")]);
+    let by_hand = (1, vec!["Exposure".to_string()]);
+    assert_eq!(labels(&r, &e, one), by_hand);
+
+    let done = auto::fix(&r.lib, &e, &h, AutoScope::All).unwrap();
+    assert!(done.wrote);
+    assert_eq!(r.hist(&h)[0].origin, "auto");
+    let st = r.lib.state(&h).unwrap();
+    let look = (st.look_source.as_str(), st.reason.as_deref());
+    assert_eq!(look, ("auto", Some("a look")), "the look's reason stays");
+    assert_eq!(labels(&r, &e, one), (0, vec![]), "Auto's own values");
+    let seq = r.cursor(&h);
+    let again = auto::fix(&r.lib, &e, &h, AutoScope::All).unwrap();
+    assert!(!again.wrote && r.cursor(&h) == seq, "twice is once");
+
+    // One part back: the hand value returns, the other parts and the contrast stay, and one undo takes that back.
+    let after = r.canon(&h);
+    let (doc, wrote) = auto::take_back(&r.lib, &h, AutoPartId::Light).unwrap();
+    assert!(wrote);
+    let mut want = r.doc(&h);
+    want.set("exposure_ev", "-2.75").unwrap();
+    assert_eq!(canon(&doc), canon(&want));
+    assert_eq!(labels(&r, &e, one), by_hand);
+    assert!(r.lib.undo(&h).unwrap());
+    assert_eq!(r.canon(&h), after);
+
+    assert!(r.lib.undo(&h).unwrap());
+    assert_eq!(labels(&r, &e, one), by_hand);
+    let e = auto::take_back(&r.lib, &h, AutoPartId::Light).unwrap_err();
+    assert_eq!(e.code(), "E_ARG");
+}
+
+#[test]
+fn s15_e7_quick_edit_drag_is_one_undo_and_leaves_others() {
+    let r = rig("s15e7");
+    let hs: Vec<String> = (0..12).map(|i| r.photo(&format!("{i}.jpg"), i)).collect();
+    let other = r.photo("other.jpg", 99);
+    r.edit(&hs[0], &[("exposure_ev", "0.5"), ("rotate", "90")]);
+    let before: Vec<_> = hs.iter().map(|h| r.canon(h)).collect();
+    let untouched = r.snapshot(&other);
+    let keys: Vec<ItemKey> = hs.iter().map(|h| key(h)).collect();
+    let mut last = Vec::new();
+    for ev in [0.1, 0.0, 0.3, 0.2] {
+        let q = edit::QuickEdit {
+            add: true,
+            exposure_ev: Some(ev),
+            temp: Some(ev * 50.0),
+            ..Default::default()
+        };
+        let rep = workflow::quick_batch(&r.lib, &q, &keys, &last).unwrap();
+        assert!(rep.skipped.is_empty(), "{rep:?}");
+        last = rep.changed;
+    }
+    assert_eq!(last.len(), 12);
+    assert!(r
+        .canon(&hs[0])
+        .contains("\"exposure_ev\":0.7,\"temp\":10.0"));
+    assert!(r
+        .canon(&hs[1])
+        .contains("\"exposure_ev\":0.2,\"temp\":10.0"));
+    assert_eq!(r.hist(&hs[1]).len(), 2, "the drag left one step");
+    r.lib.undo_batch(&last).unwrap();
+    assert_eq!(hs.iter().map(|h| r.canon(h)).collect::<Vec<_>>(), before);
+    assert_eq!(r.snapshot(&other), untouched);
+
+    // Auto on the same photos: one batch, one undo.
+    let auto = |stop: bool| {
+        let stop = AtomicBool::new(stop);
+        workflow::auto_fix_batch(&r.lib, AutoScope::All, &keys, &none, &stop).unwrap()
+    };
+    let rep = auto(true);
+    assert!(rep.cancelled && rep.changed.is_empty());
+    let rep = auto(false);
+    assert!(!rep.changed.is_empty() && rep.skipped.is_empty(), "{rep:?}");
+    assert!(auto(false).changed.is_empty(), "twice is once");
+    r.lib.undo_batch(&rep.changed).unwrap();
+    assert_eq!(hs.iter().map(|h| r.canon(h)).collect::<Vec<_>>(), before);
+    assert_eq!(r.snapshot(&other), untouched);
+}
+
+#[test]
+fn s15_e8_default_paste_leaves_crop_and_straighten() {
+    let r = rig("s15e8");
+    let hs: Vec<String> = (0..12).map(|i| r.photo(&format!("{i}.jpg"), i)).collect();
+    let own = [("crop", "0.1,0.1,0.5,0.5"), ("straighten", "3")];
+    r.edit(&hs[0], &own);
+    let src = d(&[
+        ("exposure_ev", "0.4"),
+        ("temp", "9"),
+        ("straighten", "-5"),
+        ("crop", "0,0,0.9,0.9"),
+    ]);
+    let keys: Vec<ItemKey> = hs.iter().map(|h| key(h)).collect();
+    let groups = Group::PASTE_DEFAULT;
+    let rep = workflow::paste_batch(&r.lib, &src, &groups, &keys, &none, &no_cancel()).unwrap();
+    assert_eq!(rep.changed.len(), 12);
+    let vals = [("exposure_ev", "0.4"), ("temp", "9")];
+    assert_eq!(r.canon(&hs[0]), canon(&d(&[own, vals].concat())));
+    assert_eq!(r.canon(&hs[11]), canon(&d(&vals)));
+    r.lib.undo_batch(&rep.changed).unwrap();
+    assert_eq!(r.canon(&hs[0]), canon(&d(&own)));
 }

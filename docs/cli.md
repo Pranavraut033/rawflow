@@ -183,6 +183,28 @@ A group replaces the target's values, so settings the source leaves at default a
 JSON fields: `changed[]` (`[hash, seq]`), `unchanged[]`, `skipped[]` (`[photo, code]`), `cancelled`. With several targets, a photo that cannot be edited is skipped and the exit code stays 0; a single
 one that cannot be edited is an error.
 
+### `rawflow edit auto <photo>… [--scope all] [--check]`
+
+Corrects light, white balance and noise, measured on each photo. It writes ordinary values you can see and undo, and never changes the look. `--scope` takes `all`, `fine_tune`, `light`, `wb` or `detail`.
+Doing it twice gives the same result as once.
+
+```bash
+rawflow edit auto DSC01408
+rawflow edit auto-back DSC01408 wb     # only the white balance goes back, also to a value set by hand
+rawflow edit auto --check DSC01408     # values set by hand that Auto would replace
+```
+
+JSON fields for one photo: `hash`, `changed`, `edit`, `counts` and `parts[]` (`id`, `section`, `state`: `changed`, `nothing` or `unsure`, `words`). For several: as `edit paste`, all in one go.
+`--check`: `photos` and `values[]` (`section`, `path`, `label`). With several photos it reads only their history, so a value Auto would leave alone can be in it. `auto-back`: `hash`, `changed`, `edit`.
+
+### `rawflow edit quick <photo>… [--add] [--exposure-ev n] [--temp n] [--contrast n] [--straighten n]`
+
+Sets the shown values, or with `--add` adds to what each photo has. Straighten is for one photo. JSON fields as `edit paste`.
+
+### `rawflow edit prefer <photo> [--step 0] [--pick a|b]`
+
+"Which do you prefer?": `pair` holds two versions (`a`, `b`, each `label` and `doc`) that differ in one way, or null after the last question. `--pick` keeps one as an edit; ask again with the pair's `step` + 1.
+
 ### `rawflow edit retouch <photo> add | remove <index> | clear | list`
 
 Removes small spots (`heal`), copies one place over another (`clone`) and takes out red eyes (`red-eye`), at most 64 per photo:

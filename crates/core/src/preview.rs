@@ -1126,6 +1126,8 @@ pub struct Engine {
     gpu_cap: AtomicU64,
     /// Test seam: `pause` holds it for writing, every draw reads it.
     gate: RwLock<()>,
+    /// The permit its decodes take: `Background` for an engine that serves a batch, not the open photo.
+    class: crate::mem::Class,
 }
 
 fn cpu(reason: &str) -> Backend {
@@ -1178,6 +1180,15 @@ impl Engine {
             last_rect: Mutex::new((0, 0)),
             gpu_cap: AtomicU64::new(limits.gpu_max_px),
             gate: RwLock::new(()),
+            class: crate::mem::Class::Interactive,
+        }
+    }
+
+    /// An engine of its own for a batch: CPU only, background permits, and it never drops the editor's decodes.
+    pub(crate) fn background() -> Engine {
+        Engine {
+            class: crate::mem::Class::Background,
+            ..Engine::new(false)
         }
     }
 
@@ -1362,7 +1373,7 @@ impl Engine {
         let _ = gens;
     }
 
-    /// Decode `path` under an interactive decode permit, room made first under the same permit
+    /// Decode `path` under a decode permit of the engine's class, room made first under the same permit
     /// (S03 §2.7): every decode in flight has evicted for itself, so concurrent opens cannot all
     /// make room against the same `held` and then decode at once. Lock order: permit, `held`.
     fn decode_in_room(
@@ -1370,7 +1381,7 @@ impl Engine {
         est: impl FnOnce() -> u64,
         path: &Path,
     ) -> Result<Linear, RenderError> {
-        let _permit = crate::mem::acquire(crate::mem::Class::Interactive);
+        let _permit = crate::mem::acquire(self.class);
         self.make_room(est());
         crate::failpoint!("preview.decode", RenderError::DecodeCorrupt);
         render::decode(path)
@@ -1581,8 +1592,19 @@ impl Engine {
         p: &Params,
         look: Option<&Look>,
     ) -> Result<Histogram, PreviewError> {
+        self.bins(session, p, look, false)
+    }
+
+    /// `histogram`; with `cpu_only` always from the CPU, so that it is the same with and without a GPU.
+    fn bins(
+        &self,
+        session: SessionId,
+        p: &Params,
+        look: Option<&Look>,
+        cpu_only: bool,
+    ) -> Result<Histogram, PreviewError> {
         let sess = self.session(session)?;
-        let (img, _) = self.draw(&sess, p, look, Target::Whole(512.0), false, false)?;
+        let (img, _) = self.draw(&sess, p, look, Target::Whole(512.0), cpu_only, false)?;
         let mut h = Histogram {
             r: vec![0; 256],
             g: vec![0; 256],
@@ -1639,20 +1661,39 @@ impl Engine {
         self.histogram(session, &params, Some(&look))
     }
 
-    /// `histogram_doc` for the file at `path`: reuses an open session on `path` when there is one,
+    /// `histogram_doc` from the CPU, the pixel reference: what Auto measures light on.
+    pub(crate) fn histogram_ref(
+        &self,
+        session: SessionId,
+        doc: &EditDoc,
+    ) -> Result<Histogram, PreviewError> {
+        let (look, params) = resolve_doc(doc)?;
+        self.bins(session, &params, Some(&look), true)
+    }
+
+    /// `f` on a session of the file at `path`: reuses an open session on `path` when there is one,
     /// else decodes in a temporary session that is closed on return.
-    pub fn histogram_path(&self, path: &Path, doc: &EditDoc) -> Result<Histogram, PreviewError> {
+    pub(crate) fn on_path<T>(
+        &self,
+        path: &Path,
+        f: impl Fn(SessionId) -> Result<T, PreviewError>,
+    ) -> Result<T, PreviewError> {
         if let Some(id) = self.session_for_path(path) {
-            match self.histogram_doc(id, doc) {
+            match f(id) {
                 Err(PreviewError::Session) => {}
                 other => return other,
             }
         }
-        resolve_doc(doc)?;
         let id = self.open(path)?;
-        let res = self.histogram_doc(id, doc);
+        let res = f(id);
         self.close(id);
         res
+    }
+
+    /// `histogram_doc` for the file at `path` (`on_path`).
+    pub fn histogram_path(&self, path: &Path, doc: &EditDoc) -> Result<Histogram, PreviewError> {
+        resolve_doc(doc)?;
+        self.on_path(path, |id| self.histogram_doc(id, doc))
     }
 
     /// Focus peaking of the whole output: the in-focus edges, as [`crate::cull::focus_peaks`] marks them on the luma
@@ -1700,19 +1741,16 @@ impl Engine {
             .get_or_init(|| render::nr_sigma(&lin.px, lin.w, lin.h)))
     }
 
-    /// `render::nr_sigma` for the file at `path`: reuses an open session on `path` when there is
-    /// one, else decodes in a temporary session that is closed on return.
+    /// `render::nr_sigma` for the file at `path` (`on_path`).
     pub fn nr_sigma_path(&self, path: &Path) -> Result<[f32; 3], PreviewError> {
-        if let Some(id) = self.session_for_path(path) {
-            match self.nr_sigma(id) {
-                Err(PreviewError::Session) => {}
-                other => return other,
-            }
-        }
-        let id = self.open(path)?;
-        let res = self.nr_sigma(id);
-        self.close(id);
-        res
+        self.on_path(path, |id| self.nr_sigma(id))
+    }
+
+    /// The full white-balance correction measured on `session`'s decode as shot; `None` when it has nothing to go by.
+    pub(crate) fn wb_full(&self, session: SessionId) -> Result<Option<[f32; 3]>, PreviewError> {
+        let sess = self.session(session)?;
+        let _work = lock(&sess.work);
+        Ok(self.decoded(&sess)?.measured.wb_full)
     }
 
     /// Preset hover of a document (S03 §3.1): `doc` with its preset replaced by the installed
