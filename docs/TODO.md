@@ -32,6 +32,8 @@ Small leftovers and known issues. Owner tasks (manual checks, real-window review
 
 ## Tests
 
+- The Tauri screen tests (`npx vitest run` in `app/`) fail at random, most often `Card.test.tsx` and `Presets.test.tsx`
+  ("Unable to find role=heading"): a different 0 to 3 of 267 each run, seen 2026-12-29 and also before the S15 merge.
 - The cli `s06_a50` reads a QR image under the app's 5 s `QR_DEADLINE`, so it can fail with `E_QR_NOT_FOUND`
   when the machine is loaded.
 - A 108 MP photo needs a 1.3 GB decode, but the preview budget (3/32 of RAM, at least 1 GiB; `mem::limits_for`)
