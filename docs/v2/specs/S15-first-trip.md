@@ -5,7 +5,7 @@
 > levelling decides, waits for its test in [first-launch.md](../first-launch.md) §5 Phase 1.
 > Where this sheet and S10 or S14 disagree on layout, this one wins.
 > Built, Mac app, 2026-12-28: steps 1 to 4 of §6, and Draw a line and Guided from step 5. The owner has not judged the look yet.
-> Left out, because each failed its own test (`docs/spikes.md`): Auto straighten, Upright and the smart lasso. The plain lasso waits, because it needs a new stored mask shape.
+> Left out, because each failed its own test (`docs/spikes.md`): Auto straighten, Upright and the smart lasso. The plain lasso is in the core and the CLI; the Mac app only lists such a mask.
 > Marks: **[O]** asked for or decided by the owner on 2026-12-27 · **[P]** proposal, needs the owner's OK · **[X]** exists today, checked in the code.
 > Wireframes: [v2-first-trip.html](../../../design/wireframes/v2-first-trip.html). The owner judges the look in the running app.
 

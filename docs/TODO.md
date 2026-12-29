@@ -17,7 +17,7 @@ Small leftovers and known issues. Owner tasks (manual checks, real-window review
 - Past backups do not keep the names of the files that failed, so later those pairs say "Not checked yet".
 - Auto's badges ask the engine five times after each saved edit; one `edit_auto_replaces` for all scopes would do.
 - `show_backup` and `import_style` changed from the CLI show in an open app only after a restart.
-- The plain lasso (a new stored mask shape) waits unmerged as commit `dfde563`, branch `s15-lasso-parked`.
+- The plain lasso is in the core and the CLI (`edit local <photo> lasso`). The Mac app lists such a mask but has no tool to draw one.
 
 ## Ideas for later
 

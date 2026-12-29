@@ -127,6 +127,7 @@ status into marks and button words; `TripBar` (`KitFlow.swift`) shows it in Libr
   `flush`, `open` and `versionStep` wait in `masksEnded`, about 10 s at most. `resetTools` drops what is still pending, so
   wait before it.
 - **Adding People without the model must stay blocked.** A photo with a mask that cannot be drawn cannot be exported.
+- **A lasso mask can only be listed.** The CLI makes it; `MaskLayout.Kind.lasso` has no Add button and no handles.
 - **`skippedMasks` covers only the masks the core looked at**: those that change something or are shown.
 
 ## Auto, quick edit and "Which do you prefer?"

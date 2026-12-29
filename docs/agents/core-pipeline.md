@@ -114,6 +114,7 @@ Edit documents and presets that feed `Params` are in [core-edit-model.md](core-e
 | `crates/core/src/tiff.rs` | Minimal TIFF walk for ARW tags rawler doesn't expose |
 | `crates/core/src/exif.rs` | Reads EXIF from the original; writes a fresh APP1 (S08 fields only, no serials) |
 | `crates/core/src/export.rs` | `plan` (writes nothing) and `run` (JPEG, 16-bit TIFF, 16-bit PNG) |
+| `crates/core/src/export/sample.rs` | One photo as an export would write it, and a size estimate for all |
 | `crates/core/src/mem.rs` | RAM-sized `limits()`, the decode gate (`acquire`, `Permit`) and the shared ONNX model `Pool`s |
 | `crates/core/assets/` | `sRGB-v2-magic.icc` and its README |
 | `crates/core/tests/golden/` | Expected PNGs for the golden test |

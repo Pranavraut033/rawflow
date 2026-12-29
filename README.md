@@ -24,8 +24,10 @@ A Tauri app for Windows and Linux is kept in the repository and catches up later
   runs on the GPU and matches the export.
 - **Edit part of a photo** with masks for people, sky, gradients and brush strokes, and remove spots or red eyes.
 - **72 bundled presets**, plus your own. Share one as a file, a text code or a QR code.
-- **Auto look** picks a preset for each photo and tells you why.
-- **Export** to JPEG, 16-bit TIFF or 16-bit PNG.
+- **Auto** corrects light, white balance and noise, and each part can be taken back. **Auto look** picks a preset for
+  each photo and tells you why.
+- **History** says what each step changed, and you can go back to any of them.
+- **Export** to JPEG, 16-bit TIFF or 16-bit PNG. JPEGs leave the photo's location out unless you keep it.
 - **Free the card** safely. rawflow lists what it would delete, checks every file again, and asks you before it deletes.
 
 Card import and folders you add to the library take ARW, CR2, CR3, NEF, NRW, RAF, RW2, ORF, DNG, PEF, SRW, JPEG, PNG

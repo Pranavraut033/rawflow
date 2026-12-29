@@ -105,4 +105,4 @@ Detail lives in `docs/agents/`, one file per area. Read the one you need; don't 
 - Record measured numbers as measured (`docs/spikes.md`, phase exit checks); do not trim them to fit a target.
 - Publishing the repo, releases, OAuth clients and pushing CI are owner-only.
 
-<!-- last-sync-docs: efc0f3710e87aed4bb682dc30ec60854cfb73b5e -->
+<!-- last-sync-docs: 35a39238b6bced9b7eb196c3c60aa34a6ae5cc1a -->

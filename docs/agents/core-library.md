@@ -90,6 +90,7 @@ S13 (trips) in `docs/v2/specs/`. File locations for users: the "Where files live
 | `crates/core/src/library/checks.rs` | Focus checks cached per photo hash (`photo_checks`) |
 | `crates/core/src/library/info.rs` | Title, caption, keywords, creator, copyright per photo hash (`photo_info`) |
 | `crates/core/src/library/steps.rs` | The History list as drawn (`history_rows`), `go_to_step`, named steps, `drop_steps` |
+| `crates/core/src/library/hand.rs` | Which values a person set by hand, read from the history |
 | `crates/core/src/library/versions.rs` | Up to five named edits per photo hash (`versions`) |
 | `crates/core/src/library/runs.rs` | Backup run log (`backup_runs`), edits as backup JSON, per-photo facts for a trip's status |
 | `crates/core/src/library/panel.rs` | Adaptive edit panel (S10 §2.4): what shows before "More", pins, promotion of often-used controls |
