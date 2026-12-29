@@ -48,7 +48,7 @@ A manual run (`gh workflow run release`) builds every artifact without publishin
 
 ## After the release: the website
 
-The site (`rawflow-site`, a separate repo) shows a waitlist until a release has a `.dmg`. Then set `WAITLIST = false` in its
+The site (`rawflow-site`, a separate repo) only links to GitHub until a release has a `.dmg`. Then set `MODE = 'download'` in its
 `build.mjs`, run `npm run -s check` (it fails while no public release has a `.dmg`) and redeploy `dist/`, with the owner's yes. The
 download button reads the GitHub releases API without signing in, so this repo must be public. It takes the first `.dmg` asset it
 finds, so keep one Mac `.dmg` per release.
